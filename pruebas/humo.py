@@ -11,6 +11,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -56,9 +57,18 @@ def keychain_item(account: str) -> bool:
     return found.returncode == 0
 
 
-def secret_row(name: str) -> bytes | None:
-    with sqlite3.connect(DATA / "meta_ads_analyst.db") as conn:
-        row = conn.execute("SELECT blob FROM secrets WHERE name = ?", (name,)).fetchone()
+def secret_row(name: str, present: bool = True) -> bytes | None:
+    """Lo guardado en la base de datos. El servidor confirma los cambios justo después de responder: se espera un
+    momento a que aparezcan (o desaparezcan)."""
+    for _ in range(30):
+        conn = sqlite3.connect(DATA / "meta_ads_analyst.db")
+        try:
+            row = conn.execute("SELECT blob FROM secrets WHERE name = ?", (name,)).fetchone()
+        finally:
+            conn.close()
+        if (row is not None) == present:
+            break
+        time.sleep(0.1)
     return bytes(row[0]) if row else None
 
 
@@ -94,7 +104,8 @@ def t_views():
                  f"/api/accounts/{acc}/entities?level=adset", f"/api/accounts/{acc}/entities?level=ad",
                  f"/api/accounts/{acc}/analysis", f"/api/accounts/{acc}/structure", f"/api/accounts/{acc}/notices",
                  f"/api/accounts/{acc}/charts", f"/api/accounts/{acc}/history/kpis", f"/api/accounts/{acc}/sales",
-                 f"/api/accounts/{acc}/settings", "/api/app/catalog", "/api/params/status", "/api/seasons",
+                 f"/api/accounts/{acc}/settings", "/api/app/catalog", "/api/params/status",
+                 "/api/seasons?from=2026-11-01&to=2026-12-31",
                  "/api/meta/status", "/api/demo/accounts"):
         call("GET", path)
     ads = call("GET", f"/api/accounts/{acc}/entities?level=ad")["items"]
@@ -115,7 +126,8 @@ def t_reports():
         assert text.count("\n") > 1, fmt
     files = list((DATA / "reports").rglob("*.md"))
     assert files, "no hay informes en la carpeta de datos"
-    call("GET", f"/api/reports/{rep['id']}/preview")
+    preview, _ = call("GET", f"/api/reports/{rep['id']}/preview", raw=True)
+    assert "Prueba en Mac ñ" in preview.decode("utf-8")
     call("DELETE", f"/api/reports/{rep['id']}")
     return f"md, json y csv; guardado en {files[0].parent.name}/"
 
@@ -152,7 +164,7 @@ def t_keychain():
     st = call("DELETE", "/api/meta/app-secret")
     assert not st["app_secret_configured"], st
     assert not keychain_item(account), "el App Secret sigue en el Llavero"
-    assert secret_row("meta_app_secret") is None
+    assert secret_row("meta_app_secret", present=False) is None
     return "guardado en el Llavero, leído por otro proceso y borrado"
 
 

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
 import sys
 import time
 import urllib.error
@@ -149,6 +150,34 @@ def t_pages():
     return ", ".join(done)
 
 
+def clipboard() -> str:
+    return subprocess.run(["/usr/bin/pbpaste"], capture_output=True, text=True).stdout
+
+
+def wait_text(*texts: str, timeout: float = 8) -> str:
+    end = time.time() + timeout
+    while time.time() < end:
+        body = js("return document.body.innerText;")
+        for text in texts:
+            if text in body:
+                return text
+        time.sleep(0.25)
+    return ""
+
+
+def t_selects():
+    """Los desplegables (como el selector de cuenta, con icono a la izquierda) respetan su relleno en Safari."""
+    info = js("""const s = document.querySelector('select[aria-label="Cuenta publicitaria"]');
+        const icon = s.parentElement.querySelector('svg');
+        const cs = getComputedStyle(s);
+        return {appearance: cs.appearance || cs.webkitAppearance, pad: parseFloat(cs.paddingLeft),
+                textStart: s.getBoundingClientRect().left + parseFloat(cs.paddingLeft),
+                iconEnd: icon.getBoundingClientRect().right};""")
+    assert info["appearance"] == "none", info
+    assert info["textStart"] >= info["iconEnd"], f"el icono tapa el texto: {info}"
+    return f"texto desde {info['textStart']:.0f}px, icono hasta {info['iconEnd']:.0f}px"
+
+
 def t_entity_and_copy():
     js("""history.pushState({}, '', '/anuncios'); dispatchEvent(new PopStateEvent('popstate')); return true;""")
     wait_ready()
@@ -157,25 +186,63 @@ def t_entity_and_copy():
     js("document.querySelector(`main a[href=\"${arguments[0]}\"]`).click(); return true;", href)
     wait_ready()
     assert js("return location.pathname;") == href
+    entity_id = href.rstrip("/").rsplit("/", 1)[-1]
+    subprocess.run(["/usr/bin/pbcopy"], input="", text=True)
     click('main button[title="Copiar ID"]')  # clic real: Safari solo deja copiar tras un gesto del usuario
-    time.sleep(1.0)
-    toast = js("return document.body.innerText;")
+    seen = wait_text("ID copiado", "No se pudo copiar")
     shot("detalle-anuncio")
     problems = errors()
     assert not problems, problems
-    assert "ID copiado" in toast, "no apareció el aviso «ID copiado»" + (" (falló la copia)" if "No se pudo copiar" in toast else "")
-    return href
+    assert seen == "ID copiado", f"aviso: {seen or 'ninguno'}"
+    assert clipboard() == entity_id, f"portapapeles: {clipboard()!r}"
+    return f"{entity_id} en el portapapeles"
+
+
+def t_report_copy():
+    """«Copiar Markdown» copia un texto que primero hay que pedir al servidor (el caso difícil en Safari)."""
+    created = js("""
+        const acc = document.querySelector('select[aria-label="Cuenta publicitaria"]').value;
+        const r = new XMLHttpRequest();
+        r.open('POST', `/api/accounts/${acc}/reports`, false);
+        r.setRequestHeader('Content-Type', 'application/json');
+        r.setRequestHeader('X-MAA-Client', '1');
+        r.send(JSON.stringify({title: 'Informe copiado en Safari'}));
+        return r.status === 200 ? JSON.parse(r.responseText).id : 'HTTP ' + r.status;""")
+    assert isinstance(created, int), created
+    js("history.pushState({}, '', '/informes'); dispatchEvent(new PopStateEvent('popstate')); return true;")
+    wait_ready()
+    subprocess.run(["/usr/bin/pbcopy"], input="", text=True)
+    button = wd("POST", f"/session/{session}/element",
+                {"using": "xpath", "value": "//main//button[contains(., 'Copiar Markdown')]"})
+    wd("POST", f"/session/{session}/element/{next(iter(button.values()))}/click", {})
+    seen = wait_text("Markdown copiado", "No se pudo copiar")
+    shot("informes-copiar")
+    js("""const r = new XMLHttpRequest(); r.open('DELETE', `/api/reports/${arguments[0]}`, false);
+          r.setRequestHeader('X-MAA-Client', '1'); r.send(); return r.status;""", created)
+    assert seen == "Markdown copiado", f"aviso: {seen or 'ninguno'}"
+    text = clipboard()
+    assert "Informe copiado en Safari" in text and text.count("\n") > 20, f"portapapeles: {text[:200]!r}"
+    return f"{len(text)} caracteres de Markdown en el portapapeles"
 
 
 def main() -> None:
     global session
     OUT.mkdir(parents=True, exist_ok=True)
-    created = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})
+    for attempt in range(1, 4):  # la primera vez Safari puede tardar en abrirse (sobre todo en Mac con Intel)
+        try:
+            created = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})
+            break
+        except AssertionError as exc:
+            print(f"        intento {attempt}: {exc}", flush=True)
+            if attempt == 3:
+                raise
+            time.sleep(10)
     session = created["sessionId"]
     try:
         wd("POST", f"/session/{session}/window/rect", {"width": 1500, "height": 950})
         for name, fn in (("abrir el programa", t_open), ("funciones de Safari", t_safari_features),
-                         ("todas las páginas", t_pages), ("detalle y copiar", t_entity_and_copy)):
+                         ("desplegables", t_selects), ("todas las páginas", t_pages),
+                         ("detalle y copiar", t_entity_and_copy), ("copiar un informe", t_report_copy)):
             check(name, fn)
     finally:
         wd("DELETE", f"/session/{session}")
