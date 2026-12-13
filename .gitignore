@@ -1,0 +1,11 @@
+# Descargas (Python para macOS, dependencias, rcodesign): se descargan solas y se comprueban
+herramientas/
+
+# Paquetes generados
+entrega/
+
+# Copias de trabajo
+__pycache__/
+*.py[cod]
+lanzador/AppIcon-1024.png
+.DS_Store

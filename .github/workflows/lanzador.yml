@@ -1,0 +1,32 @@
+# Compila el lanzador de la app (lanzador/MetaAdsAnalyst) en un Mac: binario universal para macOS 11 o posterior.
+# El binario se descarga de los artefactos de la ejecución y se guarda en lanzador/ (el empaquetador lo usa).
+name: Compilar el lanzador
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - lanzador/main.m
+      - lanzador/compilar.sh
+      - .github/workflows/lanzador.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compilar:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Compilar
+        run: |
+          xcodebuild -version
+          sh lanzador/compilar.sh
+          vtool -show-build lanzador/MetaAdsAnalyst | grep -E "architecture|minos"
+          shasum -a 256 lanzador/MetaAdsAnalyst
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lanzador
+          path: lanzador/MetaAdsAnalyst
+          if-no-files-found: error

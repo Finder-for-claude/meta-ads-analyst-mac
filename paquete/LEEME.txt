@@ -1,0 +1,100 @@
+META ADS ANALYST {version} PARA MAC
+==================================
+
+Programa local para analizar tus campañas de Meta (Facebook e Instagram). Funciona en tu Mac: no necesita
+servidores externos ni suscripciones, y tus datos y claves no salen de tu equipo.
+
+
+REQUISITOS
+----------
+- macOS 11 (Big Sur) o posterior, en un Mac con Apple Silicon (M1, M2, M3, M4…) o con procesador Intel.
+- Safari 16.4 o posterior (en macOS 11 y 12, actualízalo en Ajustes del Sistema › Actualización de software),
+  o bien Google Chrome, Microsoft Edge o Brave.
+- No hace falta instalar nada más. El modo de demostración funciona sin internet; para conectar tus cuentas
+  de Meta necesitas conexión.
+
+
+INSTALACIÓN (UNA SOLA VEZ)
+--------------------------
+1. Descomprime el zip con doble clic (Safari suele hacerlo solo al descargarlo). Aparece una carpeta con la
+   app «Meta Ads Analyst» y este archivo.
+
+2. Arrastra «Meta Ads Analyst» a la carpeta Aplicaciones (en Finder: barra lateral › Aplicaciones).
+   Hazlo antes de abrirla por primera vez.
+
+3. Abre «Meta Ads Analyst» desde Aplicaciones con doble clic.
+
+4. La primera vez, macOS te pide que confirmes que quieres abrirla. Lo hace con todas las apps que no se
+   descargan de la App Store ni están registradas por Apple. Es normal y solo ocurre una vez por versión.
+
+   En macOS 15 (Sequoia), macOS 26 (Tahoe) o posterior:
+     a. Aparece el aviso «No se ha abierto "Meta Ads Analyst"». Ciérralo con el botón que NO es
+        «Trasladar a la papelera».
+     b. Abre el menú Apple () › Ajustes del Sistema › Privacidad y seguridad, y baja hasta «Seguridad».
+     c. Junto a «Se ha bloqueado "Meta Ads Analyst"…», pulsa «Abrir igualmente» (según el idioma del Mac,
+        puede llamarse «Abrir de todos modos»).
+     d. Vuelve a abrir la app, pulsa otra vez «Abrir igualmente» y confirma con la contraseña de tu Mac
+        o con Touch ID.
+     Ese botón aparece durante una hora después de intentar abrir la app. Si no lo ves, vuelve a abrirla y
+     regresa a Privacidad y seguridad.
+
+   En macOS 11, 12, 13 y 14:
+     a. En Aplicaciones, haz clic con el botón derecho (o Control + clic) sobre «Meta Ads Analyst» y elige
+        «Abrir».
+     b. En el aviso, pulsa «Abrir».
+     Si no aparece esa opción, usa el botón «Abrir igualmente» de Ajustes del Sistema (o Preferencias del
+     Sistema) › Privacidad y seguridad, como en macOS 15.
+
+5. La primera vez, la app se prepara durante unos segundos (verás una barra de progreso). Después se abre
+   la ventana del programa. Las siguientes veces se abre directamente.
+
+
+USO DIARIO
+----------
+- Mientras el programa está abierto, su icono aparece en el Dock.
+- Si tienes Google Chrome, Microsoft Edge o Brave, el programa se abre en una ventana propia, sin barra de
+  direcciones. Si no, se abre en una pestaña de tu navegador (Safari). La dirección es http://localhost:8765
+- Si cierras la ventana, el programa sigue abierto: para volver a verla, haz clic en su icono del Dock.
+- Para salir: clic derecho en el icono del Dock › Salir, o pulsa ⌘Q con la app en primer plano.
+
+Claves de Meta: el App Secret y el token de acceso se guardan en el Llavero de macOS (tu llavero de inicio de
+sesión), nunca en archivos del programa. Si alguna vez macOS pregunta si «python3.13» puede usar información
+del llavero sobre «Meta Ads Analyst», es este programa: escribe tu contraseña y pulsa «Permitir siempre».
+
+
+ACTUALIZAR A UNA VERSIÓN NUEVA
+------------------------------
+1. Sal del programa (Dock › Salir).
+2. Arrastra la versión nueva a Aplicaciones y elige «Reemplazar».
+3. Ábrela y repite el paso 4 de la instalación.
+Tus datos, cuentas, ajustes e informes se conservan.
+
+
+DÓNDE ESTÁN TUS DATOS
+---------------------
+- Datos (base de datos, informes, registros): carpeta «Meta Ads Analyst» dentro de
+  ~/Library/Application Support. Puedes abrirla desde el programa (Ajustes › Información y datos ›
+  «Abrir la carpeta de datos») o desde el menú «Meta Ads Analyst» › «Mostrar la carpeta de datos».
+- Programa instalado: carpeta «Meta Ads Analyst (programa)» en la misma ubicación.
+Para ir a esa ubicación en Finder: menú Ir › Ir a la carpeta… y escribe ~/Library/Application Support
+
+
+DESINSTALAR
+-----------
+1. Si quieres quitar las claves de Meta del Llavero: en el programa, en «Conexión», pulsa «Desconectar»
+   (token de acceso) y «Eliminar» (App Secret).
+2. Sal del programa y arrastra la app de Aplicaciones a la Papelera.
+3. Si también quieres borrar tus datos, elimina las carpetas «Meta Ads Analyst» y
+   «Meta Ads Analyst (programa)» de ~/Library/Application Support.
+
+
+SI ALGO NO FUNCIONA
+-------------------
+- «No se puede abrir porque está dañada» o no aparece «Abrir igualmente»: vuelve a descargar el zip y
+  descomprímelo con doble clic (no con otros programas). Como último recurso, abre la app Terminal, pega esta
+  línea y pulsa Intro (quita la marca de «descargado de internet» solo a esta app):
+      xattr -dr com.apple.quarantine "/Applications/Meta Ads Analyst.app"
+- «El puerto 8765 lo está usando otro programa»: cierra el otro programa (u otra copia de Meta Ads Analyst)
+  y vuelve a abrir la app.
+- La ventana no se abre: haz clic en el icono del Dock, o escribe http://localhost:8765 en Safari.
+- Registros detallados: archivos lanzador.log y app.log de la carpeta de datos.

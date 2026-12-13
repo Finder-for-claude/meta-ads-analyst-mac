@@ -1,0 +1,40 @@
+# Prueba el paquete para clientes en Macs de verdad (Apple Silicon e Intel, macOS 15 y 26).
+# Antes se publica una «release» de prueba con el zip y el paquete de pruebas (empaquetar-mac.bat --pruebas).
+name: Probar en Mac
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Release con el zip y pruebas-mac-<versión>.tar.gz
+        required: true
+      sistemas:
+        description: Macs en los que probar (lista JSON de runners)
+        default: '["macos-15", "macos-26", "macos-26-intel"]'
+
+permissions:
+  contents: read
+
+jobs:
+  probar:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.sistemas) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Descargar el paquete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "${{ inputs.release }}" --dir paquete --pattern "*.zip" --pattern "pruebas-mac-*.tar.gz"
+      - name: Probar como un cliente
+        env:
+          RESULTADOS: ${{ github.workspace }}/resultados
+        run: bash pruebas/probar-en-mac.sh paquete/*.zip paquete/pruebas-mac-*.tar.gz
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: resultados-${{ matrix.os }}
+          path: resultados
