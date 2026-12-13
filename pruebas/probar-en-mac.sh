@@ -99,6 +99,10 @@ for b in "/Applications/Google Chrome.app" "/Applications/Microsoft Edge.app"; d
   sudo -n xattr -dr com.apple.quarantine "$b" 2>/dev/null
   xattr -p com.apple.quarantine "$b" >/dev/null 2>&1 && warn "no se pudo marcar como ya usado: $b" || echo "  $b: como en un Mac donde ya se ha usado"
 done
+# …y ya pasaron su bienvenida (si no, la primera vez muestran su pantalla de bienvenida encima de todo).
+for d in "Google/Chrome" "Microsoft Edge"; do
+  mkdir -p "$HOME/Library/Application Support/$d" && touch "$HOME/Library/Application Support/$d/First Run"
+done
 
 say "Firma (sin firma válida, macOS diría que la app está dañada)"
 if codesign --verify --deep --strict --verbose=2 "$APP" 2>&1; then ok "codesign --verify --deep --strict"; else ko "firma no válida"; fi
