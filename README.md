@@ -60,6 +60,16 @@ sh lanzador/compilar.sh          # en un Mac con las herramientas de Xcode
 
 El icono (`lanzador/AppIcon.icns`) se genera con `lanzador/crear-icono.ps1`, con el mismo diseño que el de Windows.
 
+## Enviar el zip al cliente
+
+- **Envía el zip tal cual.** No lo descomprimas ni lo vuelvas a comprimir en Windows: el zip de Windows no guarda
+  el permiso de ejecución del lanzador, y en el Mac la app no se abriría («está dañada» o «no se puede abrir»).
+- **Pesa unos 43 MB**, más de lo que admite un adjunto de correo (25 MB en Gmail y en Outlook.com). Usa
+  Google Drive, iCloud Drive, Dropbox, WeTransfer o AirDrop. Gmail y Outlook convierten los adjuntos grandes en un
+  enlace a Drive u OneDrive, y eso también sirve.
+- Por cualquiera de esas vías, el Mac marca el zip como «descargado de internet». Por eso la primera vez hay que
+  confirmar «Abrir igualmente», como explica el `LEEME.txt` del zip.
+
 ## Pruebas en Macs reales (GitHub Actions)
 
 1. Ejecuta `empaquetar-mac.bat --pruebas`. Genera además `entrega\pruebas-mac-<versión>.tar.gz`, con las

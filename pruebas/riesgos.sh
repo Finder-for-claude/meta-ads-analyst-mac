@@ -49,7 +49,7 @@ for i in $(seq 1 120); do  # termina cuando la Utilidad de Archivos se cierra so
 done
 DLAPP="$DL/$STEM/$NAME.app"
 if [ -d "$DLAPP" ]; then
-  ok "la Utilidad de Archivos creó «Descargas/$STEM» con la app"
+  ok "la Utilidad de Archivos creó «Descargas/${STEM}» con la app"
   ls -la "$DL/$STEM"
   [ -f "$DL/$STEM/LEEME.txt" ] && ok "LEEME.txt junto a la app" || ko "falta LEEME.txt"
 else
@@ -188,8 +188,8 @@ if hdiutil create -quiet -size 500m -fs "Case-sensitive APFS" -volname "MAA May�
   rm -rf "$SDATA"
   launchctl setenv MAA_DATA_DIR "$SDATA"; launchctl setenv MAA_PROGRAM_DIR "$SPROGS"
   if open_app "$APP" 480 "rutas especiales"; then
-    [ "$(cat "$SPROGS/$VERSION/instalado.txt" 2>/dev/null)" = "$BUILD" ] && ok "instalado en «$SPROGS» (disco que distingue mayúsculas)" || ko "no se instaló en $SPROGS"
-    [ -f "$SDATA/lanzador.log" ] && ok "datos en «$SDATA»" || ko "sin datos en $SDATA"
+    [ "$(cat "$SPROGS/$VERSION/instalado.txt" 2>/dev/null)" = "$BUILD" ] && ok "instalado en «${SPROGS}» (disco que distingue mayúsculas)" || ko "no se instaló en $SPROGS"
+    [ -f "$SDATA/lanzador.log" ] && ok "datos en «${SDATA}»" || ko "sin datos en $SDATA"
     "$TPY" -I -X utf8 "$HERE/humo.py" "$SPROGS/$VERSION" "$SDATA" "$PORT" > "$OUT/humo-rutas.txt" 2>&1 \
       && ok "API completa con esas carpetas (informes, Llavero, CSV…)" || { ko "la API falla con esas carpetas"; tail -15 "$OUT/humo-rutas.txt"; }
     sleep 2; no_dialogs "rutas especiales"

@@ -20,7 +20,8 @@ INSTALACIÓN (UNA SOLA VEZ)
    app «Meta Ads Analyst» y este archivo.
 
 2. Arrastra «Meta Ads Analyst» a la carpeta Aplicaciones (en Finder: barra lateral › Aplicaciones).
-   Hazlo antes de abrirla por primera vez.
+   Hazlo antes de abrirla por primera vez. (Si la abres desde Descargas también funciona, pero en
+   Aplicaciones la encontrarás siempre en el mismo sitio.)
 
 3. Abre «Meta Ads Analyst» desde Aplicaciones con doble clic.
 
@@ -94,7 +95,11 @@ SI ALGO NO FUNCIONA
   descomprímelo con doble clic (no con otros programas). Como último recurso, abre la app Terminal, pega esta
   línea y pulsa Intro (quita la marca de «descargado de internet» solo a esta app):
       xattr -dr com.apple.quarantine "/Applications/Meta Ads Analyst.app"
-- «El puerto 8765 lo está usando otro programa»: cierra el otro programa (u otra copia de Meta Ads Analyst)
-  y vuelve a abrir la app.
+- «El puerto 8765 lo está usando otro programa»: cierra el otro programa y vuelve a abrir la app.
+- «Meta Ads Analyst ya está abierto en otra cuenta de usuario»: sal del programa en esa cuenta del Mac
+  (o cierra su sesión) y vuelve a abrir la app.
+- «No queda espacio libre suficiente en el disco»: libera al menos 150 MB y vuelve a abrir la app.
+- Si la app dice que la instalación está incompleta o no arranca después de limpiar el disco, vuelve a
+  abrirla: se instala de nuevo sola. Tus datos no se pierden.
 - La ventana no se abre: haz clic en el icono del Dock, o escribe http://localhost:8765 en Safari.
 - Registros detallados: archivos lanzador.log y app.log de la carpeta de datos.
