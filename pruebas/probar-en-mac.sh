@@ -90,6 +90,15 @@ xattr -p com.apple.quarantine "$APP" >/dev/null 2>&1 && ok "la app tiene la marc
 ARCHS=" $(lipo -archs "$APP/Contents/MacOS/MetaAdsAnalyst") "
 [[ "$ARCHS" == *" arm64 "* && "$ARCHS" == *" x86_64 "* ]] && ok "lanzador universal (Intel y Apple Silicon)" || ko "lanzador:$ARCHS"
 plutil -lint "$APP/Contents/Info.plist" >/dev/null && ok "Info.plist válido" || ko "Info.plist no válido"
+GKCOPY="$HOME/Copia para Gatekeeper/$NAME.app"; rm -rf "$HOME/Copia para Gatekeeper"; mkdir -p "$HOME/Copia para Gatekeeper"
+ditto "$APP" "$GKCOPY"   # se abre al final, sin haberla aprobado nunca, para ver el aviso de Gatekeeper
+# Un cliente con Chrome o Edge ya los ha abierto alguna vez. En los Mac de GitHub están instalados pero nunca se han
+# abierto: macOS pediría confirmarlos y la ventana del programa no se vería.
+for b in "/Applications/Google Chrome.app" "/Applications/Microsoft Edge.app"; do
+  [ -d "$b" ] || continue
+  sudo -n xattr -dr com.apple.quarantine "$b" 2>/dev/null
+  xattr -p com.apple.quarantine "$b" >/dev/null 2>&1 && warn "no se pudo marcar como ya usado: $b" || echo "  $b: como en un Mac donde ya se ha usado"
+done
 
 say "Firma (sin firma válida, macOS diría que la app está dañada)"
 if codesign --verify --deep --strict --verbose=2 "$APP" 2>&1; then ok "codesign --verify --deep --strict"; else ko "firma no válida"; fi
@@ -97,38 +106,6 @@ codesign -dvvv "$APP" 2>&1 | grep -E "Identifier|Format|CodeDirectory|Signature|
 echo "  Evaluación de Gatekeeper (se espera «rejected»: no está notarizada; el cliente confirma con «Abrir igualmente»):"
 spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/    /' || true
 if command -v syspolicy_check >/dev/null; then syspolicy_check distribution "$APP" 2>&1 | head -20 | sed 's/^/    /' || true; fi
-
-say "Gatekeeper: lo que ve el cliente al abrir la app descargada por primera vez"
-# Comparación: una app mínima firmada igual (ad hoc, sin notarizar) para distinguir lo que es propio de esta app.
-CTRL="$HOME/Control.app"; rm -rf "$CTRL"; mkdir -p "$CTRL/Contents/MacOS"
-printf 'int main(void){return 0;}' | clang -x c - -o "$CTRL/Contents/MacOS/Control" -mmacosx-version-min=11.0
-cat > "$CTRL/Contents/Info.plist" <<'PLIST'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Control</string>
-<key>CFBundleIdentifier</key><string>com.ejemplo.control</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>
-PLIST
-codesign --force --sign - "$CTRL" 2>/dev/null
-if command -v syspolicy_check >/dev/null; then
-  echo "  App de comparación (mínima, firma ad hoc, sin notarizar):"
-  limited 90 syspolicy_check distribution "$CTRL" > "$OUT/syspolicy-control.txt" 2>&1
-  grep -E "Severity|Full Error|passed|failed" "$OUT/syspolicy-control.txt" | sed 's/^/    /'
-fi
-# «open» espera a que alguien responda al aviso de Gatekeeper: se lanza aparte y se cierra el aviso después.
-open "$APP" 2>/dev/null & OPEN_PID=$!
-sleep 10
-screencapture -x "$OUT/gatekeeper-primera-vez.png"
-GK=$(spctl --status 2>&1); echo "  Gatekeeper en este Mac: $GK"
-if pgrep -f "/Contents/MacOS/MetaAdsAnalyst" >/dev/null; then
-  if [[ "$GK" == *enabled* ]]; then ko "macOS abrió la app descargada sin pedir confirmación"; else warn "Gatekeeper está desactivado en este Mac de pruebas"; fi
-  pkill -f "/Contents/MacOS/MetaAdsAnalyst"; wait_down 20; sleep 5; rm -rf "$DATA" "$PROGS"  # la primera apertura, desde cero
-else
-  ok "macOS no la abre sin la confirmación del cliente (captura: gatekeeper-primera-vez.png)"
-fi
-killall CoreServicesUIAgent 2>/dev/null; sleep 2
-kill "$OPEN_PID" 2>/dev/null; sleep 1; kill -9 "$OPEN_PID" 2>/dev/null
-limited 60 log show --last 3m --style compact --predicate 'process == "syspolicyd"' > "$OUT/syspolicyd.txt" 2>/dev/null
-grep -iE "meta ads analyst|MetaAdsAnalyst|xprotect|malware|damaged|notari" "$OUT/syspolicyd.txt" | tail -15 | cut -c1-260 | sed 's/^/    /'
 
 say "Primera apertura (el cliente ya ha confirmado «Abrir igualmente»)"
 # La aprobación del cliente se simula quitando la marca a la app; los archivos internos la conservan, como pasa de
@@ -151,7 +128,7 @@ APP_PID=$(launcher_pid); SRV_PID=$(server_pid)
 [ -n "$SRV_PID" ] && [ "$(ps -o ppid= -p "$SRV_PID" | tr -d ' ')" = "$APP_PID" ] && ok "el servidor es hijo de la app (PID $APP_PID → $SRV_PID)" \
   || ko "procesos: app=$APP_PID servidor=$SRV_PID"
 health | "$PY" -c 'import json,sys; h=json.load(sys.stdin); print("  ", h)'
-sleep 2
+sleep 6
 if pgrep -fl -- "--app=http://localhost:$PORT" >/dev/null; then ok "ventana de aplicación abierta: $(pgrep -fl -- "--app=http://localhost:$PORT" | head -1 | cut -c1-120)"
 elif pgrep -x Safari >/dev/null; then ok "ventana abierta en Safari"; else warn "no se ve la ventana (¿sin navegador?)"; fi
 screencapture -x "$OUT/ventana-inicial.png" 2>/dev/null
@@ -166,7 +143,10 @@ pkill -x Safari 2>/dev/null; sleep 1
 limited 30 open -g -a Safari; sleep 20; pkill -x Safari 2>/dev/null; sleep 3
 if sudo -n safaridriver --enable 2>/dev/null; then
   safaridriver -p 4444 & DRIVER=$!; sleep 2
-  "$PY" -I -X utf8 "$HERE/navegador.py" 4444 "$OUT/safari" "$PORT" || ko "interfaz en Safari"
+  "$PY" -I -X utf8 "$HERE/navegador.py" 4444 "$OUT/safari" "$PORT"; rc=$?
+  if [ "$rc" -eq 3 ]; then
+    warn "safaridriver no pudo controlar Safari en este Mac de pruebas (Safari se comprueba también en «navegador predeterminado»)"
+  elif [ "$rc" -ne 0 ]; then ko "interfaz en Safari"; fi
   kill "$DRIVER" 2>/dev/null; pkill -x Safari 2>/dev/null
 else
   warn "no se pudo activar safaridriver (sin sudo): se omite la prueba en Safari"
@@ -241,6 +221,39 @@ if [ -n "$TESTS" ]; then
 else
   warn "sin paquete de pruebas"
 fi
+
+say "Gatekeeper: lo que ve el cliente al abrir la app descargada por primera vez (copia sin abrir)"
+# Comparación: una app mínima firmada igual (ad hoc, sin notarizar) para distinguir lo que es propio de esta app.
+CTRL="$HOME/Control.app"; rm -rf "$CTRL"; mkdir -p "$CTRL/Contents/MacOS"
+printf 'int main(void){return 0;}' | clang -x c - -o "$CTRL/Contents/MacOS/Control" -mmacosx-version-min=11.0
+cat > "$CTRL/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Control</string>
+<key>CFBundleIdentifier</key><string>com.ejemplo.control</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>
+PLIST
+codesign --force --sign - "$CTRL" 2>/dev/null
+if command -v syspolicy_check >/dev/null; then
+  echo "  App de comparación (mínima, firma ad hoc, sin notarizar):"
+  limited 90 syspolicy_check distribution "$CTRL" > "$OUT/syspolicy-control.txt" 2>&1
+  grep -E "Severity|Full Error|passed|failed" "$OUT/syspolicy-control.txt" | sed 's/^/    /'
+fi
+# «open» espera a que alguien responda al aviso de Gatekeeper: se lanza aparte y se cierra el aviso después.
+open "$GKCOPY" 2>/dev/null & OPEN_PID=$!
+sleep 10
+screencapture -x "$OUT/gatekeeper-primera-vez.png"
+GK=$(spctl --status 2>&1); echo "  Gatekeeper en este Mac: $GK"
+# Mientras macOS espera la respuesta, el proceso existe pero está detenido: lo que cuenta es si el servidor arranca.
+if up; then
+  if [[ "$GK" == *enabled* ]]; then ko "macOS abrió la app descargada sin pedir confirmación"; else warn "Gatekeeper está desactivado en este Mac de pruebas"; fi
+else
+  ok "macOS no la abre sin la confirmación del cliente (captura: gatekeeper-primera-vez.png)"
+fi
+killall CoreServicesUIAgent 2>/dev/null; sleep 2
+kill "$OPEN_PID" 2>/dev/null; sleep 1; kill -9 "$OPEN_PID" 2>/dev/null
+pkill -9 -f "$GKCOPY/Contents/MacOS/MetaAdsAnalyst" 2>/dev/null
+limited 60 log show --last 3m --style compact --predicate 'process == "syspolicyd"' > "$OUT/syspolicyd.txt" 2>/dev/null
+grep -iE "meta ads analyst|MetaAdsAnalyst|xprotect|malware|damaged|notari" "$OUT/syspolicyd.txt" | tail -15 | cut -c1-260 | sed 's/^/    /'
 
 cp "$DATA"/*.log "$OUT/" 2>/dev/null
 security default-keychain -d user -s login.keychain-db 2>/dev/null; security delete-keychain "$KC" 2>/dev/null

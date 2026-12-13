@@ -272,9 +272,10 @@ def main() -> None:
             created = wd("POST", "/session", {"capabilities": {"alwaysMatch": {"browserName": "safari"}}})
             break
         except AssertionError as exc:
-            print(f"        intento {attempt}: {exc}", flush=True)
+            print(f"        intento {attempt}: {str(exc)[:200]}", flush=True)
             if attempt == 3:
-                raise
+                print("  safaridriver no consiguió controlar Safari en este Mac", flush=True)
+                sys.exit(3)  # el guion lo distingue de un fallo del programa
             time.sleep(10)
     session = created["sessionId"]
     try:
