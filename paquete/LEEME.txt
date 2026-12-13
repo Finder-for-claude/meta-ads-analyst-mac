@@ -27,7 +27,7 @@ INSTALACIÓN (UNA SOLA VEZ)
 4. La primera vez, macOS te pide que confirmes que quieres abrirla. Lo hace con todas las apps que no se
    descargan de la App Store ni están registradas por Apple. Es normal y solo ocurre una vez por versión.
 
-   En macOS 15 (Sequoia), macOS 26 (Tahoe) o posterior:
+   En macOS 15 (Sequoia), macOS 26 (Tahoe), macOS 27 o posterior:
      a. Aparece el aviso «No se ha abierto "Meta Ads Analyst"». Ciérralo con el botón que NO es
         «Trasladar a la papelera».
      b. Abre el menú Apple () › Ajustes del Sistema › Privacidad y seguridad, y baja hasta «Seguridad».

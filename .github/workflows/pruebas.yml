@@ -10,7 +10,7 @@ on:
         required: true
       sistemas:
         description: Macs en los que probar (lista JSON de runners)
-        default: '["macos-15", "macos-26", "macos-26-intel"]'
+        default: '["xcode-27", "macos-26", "macos-26-intel", "macos-15"]'
 
 permissions:
   contents: read

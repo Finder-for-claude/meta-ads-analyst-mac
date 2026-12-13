@@ -204,7 +204,7 @@ def clip_log() -> str:
 
 def front() -> None:
     """Safari delante, como cuando el cliente pulsa en su ventana (la de Chrome de la app estaba encima)."""
-    subprocess.run(["/usr/bin/osascript", "-e", 'tell application "Safari" to activate'], capture_output=True, timeout=20)
+    subprocess.run(["/usr/bin/open", "-a", "Safari"], capture_output=True, timeout=30)  # sin AppleScript: no pide permisos
     time.sleep(1)
 
 

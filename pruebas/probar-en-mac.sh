@@ -47,7 +47,7 @@ collect() {
 }
 open_app() {  # abre la app como lo hace Finder (LaunchServices) y espera al servidor
   local started=$SECONDS
-  open "$1" || { ko "open $1"; return 1; }
+  limited 60 open "$1" || { ko "open $1 (código $?)"; collect "$3"; return 1; }  # nunca se queda esperando
   if wait_up "${2:-240}"; then ok "servidor listo en $((SECONDS - started)) s ($3)"; return 0; fi
   ko "el servidor no arrancó ($3)"; collect "$3"; return 1
 }
@@ -110,20 +110,25 @@ cat > "$CTRL/Contents/Info.plist" <<'PLIST'
 PLIST
 codesign --force --sign - "$CTRL" 2>/dev/null
 if command -v syspolicy_check >/dev/null; then
-  echo "  App de comparación (mínima, firma ad hoc):"; syspolicy_check distribution "$CTRL" 2>&1 | grep -E "Severity|Full Error|passed|failed" | sed 's/^/    /'
+  echo "  App de comparación (mínima, firma ad hoc, sin notarizar):"
+  limited 90 syspolicy_check distribution "$CTRL" > "$OUT/syspolicy-control.txt" 2>&1
+  grep -E "Severity|Full Error|passed|failed" "$OUT/syspolicy-control.txt" | sed 's/^/    /'
 fi
-open "$APP" 2>/dev/null; sleep 8
+# «open» espera a que alguien responda al aviso de Gatekeeper: se lanza aparte y se cierra el aviso después.
+open "$APP" 2>/dev/null & OPEN_PID=$!
+sleep 10
 screencapture -x "$OUT/gatekeeper-primera-vez.png"
 GK=$(spctl --status 2>&1); echo "  Gatekeeper en este Mac: $GK"
 if pgrep -f "/Contents/MacOS/MetaAdsAnalyst" >/dev/null; then
   if [[ "$GK" == *enabled* ]]; then ko "macOS abrió la app descargada sin pedir confirmación"; else warn "Gatekeeper está desactivado en este Mac de pruebas"; fi
-  pkill -f "/Contents/MacOS/MetaAdsAnalyst"; wait_down 20; sleep 2; rm -rf "$DATA" "$PROGS"  # la primera apertura, desde cero
+  pkill -f "/Contents/MacOS/MetaAdsAnalyst"; wait_down 20; sleep 5; rm -rf "$DATA" "$PROGS"  # la primera apertura, desde cero
 else
-  ok "macOS pide confirmación antes de abrirla (captura: gatekeeper-primera-vez.png)"
+  ok "macOS no la abre sin la confirmación del cliente (captura: gatekeeper-primera-vez.png)"
 fi
-log show --last 2m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null \
-  | grep -iE "meta ads analyst|MetaAdsAnalyst|xprotect|malware|damaged|notari" | tail -15 | cut -c1-260 | sed 's/^/    /'
-killall CoreServicesUIAgent 2>/dev/null; sleep 1
+killall CoreServicesUIAgent 2>/dev/null; sleep 2
+kill "$OPEN_PID" 2>/dev/null; sleep 1; kill -9 "$OPEN_PID" 2>/dev/null
+limited 60 log show --last 3m --style compact --predicate 'process == "syspolicyd"' > "$OUT/syspolicyd.txt" 2>/dev/null
+grep -iE "meta ads analyst|MetaAdsAnalyst|xprotect|malware|damaged|notari" "$OUT/syspolicyd.txt" | tail -15 | cut -c1-260 | sed 's/^/    /'
 
 say "Primera apertura (el cliente ya ha confirmado «Abrir igualmente»)"
 # La aprobación del cliente se simula quitando la marca a la app; los archivos internos la conservan, como pasa de
@@ -158,7 +163,7 @@ say "Interfaz en Safari"
 pkill -x Safari 2>/dev/null; sleep 1
 # Primera apertura de Safari antes de controlarlo: en los Mac con Intel de GitHub tarda tanto que safaridriver
 # se rinde («session timed out while connecting to a Safari instance»).
-open -g -a Safari; sleep 20; osascript -e 'tell application "Safari" to quit' 2>/dev/null; sleep 3; pkill -x Safari 2>/dev/null
+limited 30 open -g -a Safari; sleep 20; pkill -x Safari 2>/dev/null; sleep 3
 if sudo -n safaridriver --enable 2>/dev/null; then
   safaridriver -p 4444 & DRIVER=$!; sleep 2
   "$PY" -I -X utf8 "$HERE/navegador.py" 4444 "$OUT/safari" "$PORT" || ko "interfaz en Safari"
@@ -168,7 +173,7 @@ else
 fi
 
 say "Reabrir (doble clic en la app abierta / clic en el Dock)"
-open "$APP"; sleep 4
+limited 60 open "$APP"; sleep 4
 grep -q "Se abre una ventana" "$DATA/lanzador.log" && ok "la app abre otra ventana" || ko "no se reabrió la ventana"
 [ "$(pgrep -f "/Contents/MacOS/MetaAdsAnalyst" | wc -l | tr -d ' ')" = "1" ] && [ "$(pgrep -f "arrancar.py --exit-with-parent" | wc -l | tr -d ' ')" = "1" ] \
   && ok "sigue habiendo una sola app y un solo servidor" || ko "procesos duplicados"
@@ -202,6 +207,26 @@ open_app "/Applications/$NAME.app" 120 "aplicaciones" && grep -q "desde /Applica
   && ok "funciona desde /Applications" || ko "no funciona desde /Applications"
 quit_app "aplicaciones"
 chmod -R u+w "/Applications/$NAME.app"; rm -rf "/Applications/$NAME.app"
+
+say "Sin Chrome, Edge ni Brave: el programa se abre en el navegador predeterminado"
+launchctl setenv MAA_NAVEGADOR predeterminado
+pkill -x Safari 2>/dev/null; pkill -x "Google Chrome" 2>/dev/null; sleep 2  # las ventanas anteriores se reconectarían
+if open_app "$APP" 120 "navegador predeterminado"; then
+  BROWSER_SEEN=""
+  for i in $(seq 1 40); do  # quién está conectado al servidor (Safari conecta con com.apple.WebKit.Networking)
+    BROWSER_SEEN=$(lsof +c 0 -nP -iTCP:"$PORT" -sTCP:ESTABLISHED 2>/dev/null | awk 'NR>1 {print $1}' \
+      | grep -v -i -E "^(python.*|curl)$" | sort -u | tr '\n' ' ')
+    [ -n "$BROWSER_SEEN" ] && break; sleep 0.5
+  done
+  sleep 3; screencapture -x "$OUT/navegador-predeterminado.png"
+  case "$BROWSER_SEEN" in
+    *WebKit*|*Safari*) ok "abierto en Safari, el navegador predeterminado (conectado: $BROWSER_SEEN)" ;;
+    "") ko "ningún navegador cargó el programa" ;;
+    *) warn "el navegador predeterminado de este Mac no es Safari (conectado: $BROWSER_SEEN)" ;;
+  esac
+  quit_app "navegador predeterminado"
+fi
+launchctl unsetenv MAA_NAVEGADOR; pkill -x Safari 2>/dev/null
 
 say "Pruebas del servidor con el Python incluido"
 if [ -n "$TESTS" ]; then
