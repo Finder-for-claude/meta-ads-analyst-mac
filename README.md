@@ -67,8 +67,9 @@ El icono (`lanzador/AppIcon.icns`) se genera con `lanzador/crear-icono.ps1`, con
 2. Publica los dos archivos en una *release* de prueba del repositorio privado.
 3. Lanza el flujo «Probar en Mac» (`pruebas.yml`) con el nombre de esa release.
 
-`pruebas/probar-en-mac.sh` hace en cada Mac (macOS 15 y 26, Apple Silicon e Intel) lo mismo que un cliente y
-comprueba cada paso:
+`pruebas/probar-en-mac.sh` hace en cada Mac lo mismo que un cliente y comprueba cada paso. Por defecto prueba en
+macOS 27 (imagen `xcode-27` de GitHub, solo Apple Silicon), macOS 26 (Apple Silicon e Intel) y macOS 15. Chrome y
+Edge de esos Macs se marcan como ya usados, como en el Mac de un cliente:
 
 1. Descomprime el zip descargado, con la marca de cuarentena.
 2. Verifica la firma (`codesign --verify --deep --strict`).
@@ -76,9 +77,15 @@ comprueba cada paso:
    versiones anteriores.
 4. Prueba la API (`pruebas/humo.py`): modo demo, vistas, informes y descargas, historial, claves en el Llavero
    real y conexión HTTPS con la API de Meta.
-5. Prueba la interfaz en Safari (`pruebas/navegador.py`): todas las páginas, sin errores, con capturas y la copia
-   al portapapeles.
+5. Prueba la interfaz en Safari (`pruebas/navegador.py`): todas las páginas, sin errores, con capturas; los
+   desplegables, y que «Copiar ID» y «Copiar Markdown» dejan el texto en el portapapeles (`pbpaste`).
 6. Reabre la ventana, sale con ⌘Q y con «Salir» de macOS, y fuerza el cierre de la app (el servidor debe
    cerrarse solo).
 7. Vuelve a abrirla sin reinstalar, y también desde `/Applications` de solo lectura.
-8. Ejecuta todas las pruebas del servidor (pytest) con el Python incluido.
+8. Abre el programa en Safari como navegador predeterminado (`MAA_NAVEGADOR=predeterminado`).
+9. Ejecuta todas las pruebas del servidor (pytest) con el Python incluido.
+10. Abre una copia sin aprobar y comprueba que macOS muestra el aviso de Gatekeeper y no la deja arrancar
+    (captura `gatekeeper-primera-vez.png`).
+
+El resultado de la 1.0.8 (13-12-2026), en macOS 27.0.1, 26.7.3 y 15.8.3, está en `docs/ARQUITECTURA.md` del
+proyecto (sección 7, *Paquete para macOS*).

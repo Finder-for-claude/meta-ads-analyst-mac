@@ -1,4 +1,4 @@
-# Prueba el paquete para clientes en Macs de verdad (Apple Silicon e Intel, macOS 15 y 26).
+# Prueba el paquete para clientes en Macs de verdad (macOS 27 y 15 en Apple Silicon; macOS 26 en Apple Silicon e Intel).
 # Antes se publica una «release» de prueba con el zip y el paquete de pruebas (empaquetar-mac.bat --pruebas).
 name: Probar en Mac
 
