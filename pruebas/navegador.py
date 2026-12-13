@@ -33,6 +33,26 @@ window.addEventListener('error', e => window.__errores.push('error: ' + (e.messa
 window.addEventListener('unhandledrejection', e => window.__errores.push('promesa: ' + String(e.reason)));
 return true;
 """
+# Diagnóstico del portapapeles: anota cada clic, cada llamada al portapapeles y cómo termina.
+CLIP_WATCH = """
+window.__clip = [];
+const note = (m) => window.__clip.push(Math.round(performance.now()) + ' ms: ' + m);
+const c = navigator.clipboard;
+if (c) {
+  for (const name of ['writeText', 'write']) {
+    if (!c[name]) continue;
+    const orig = c[name].bind(c);
+    c[name] = (...a) => {
+      note(name + ' (foco=' + document.hasFocus() + ', ' + document.visibilityState + ')');
+      return orig(...a).then(v => { note(name + ' ok'); return v; }, e => { note(name + ' error ' + e.name + ': ' + e.message); throw e; });
+    };
+  }
+}
+const ex = document.execCommand.bind(document);
+document.execCommand = (...a) => { const r = ex(...a); note('execCommand ' + a[0] + ' = ' + r); return r; };
+document.addEventListener('click', e => note('clic en ' + e.target.tagName + ' (isTrusted=' + e.isTrusted + ')'), true);
+return true;
+"""
 READY = """
 const main = document.querySelector('main');
 const text = document.body.innerText || '';
@@ -178,6 +198,16 @@ def t_selects():
     return f"texto desde {info['textStart']:.0f}px, icono hasta {info['iconEnd']:.0f}px"
 
 
+def clip_log() -> str:
+    return " | ".join(js("return window.__clip || [];") or []) or "sin clic ni llamadas"
+
+
+def front() -> None:
+    """Safari delante, como cuando el cliente pulsa en su ventana (la de Chrome de la app estaba encima)."""
+    subprocess.run(["/usr/bin/osascript", "-e", 'tell application "Safari" to activate'], capture_output=True, timeout=20)
+    time.sleep(1)
+
+
 def t_entity_and_copy():
     js("""history.pushState({}, '', '/anuncios'); dispatchEvent(new PopStateEvent('popstate')); return true;""")
     wait_ready()
@@ -188,13 +218,17 @@ def t_entity_and_copy():
     assert js("return location.pathname;") == href
     entity_id = href.rstrip("/").rsplit("/", 1)[-1]
     subprocess.run(["/usr/bin/pbcopy"], input="", text=True)
+    front()
+    js(CLIP_WATCH)
     click('main button[title="Copiar ID"]')  # clic real: Safari solo deja copiar tras un gesto del usuario
     seen = wait_text("ID copiado", "No se pudo copiar")
     shot("detalle-anuncio")
+    log = clip_log()
+    print(f"        portapapeles: {log}", flush=True)
     problems = errors()
     assert not problems, problems
-    assert seen == "ID copiado", f"aviso: {seen or 'ninguno'}"
-    assert clipboard() == entity_id, f"portapapeles: {clipboard()!r}"
+    assert seen == "ID copiado", f"aviso: {seen or 'ninguno'} ({log})"
+    assert clipboard() == entity_id, f"portapapeles: {clipboard()!r} ({log})"
     return f"{entity_id} en el portapapeles"
 
 
@@ -209,8 +243,11 @@ def t_report_copy():
         r.send(JSON.stringify({title: 'Informe copiado en Safari'}));
         return r.status === 200 ? JSON.parse(r.responseText).id : 'HTTP ' + r.status;""")
     assert isinstance(created, int), created
-    js("history.pushState({}, '', '/informes'); dispatchEvent(new PopStateEvent('popstate')); return true;")
+    wd("POST", f"/session/{session}/url", {"url": APP + "/informes"})  # carga completa: la lista incluye el nuevo
     wait_ready()
+    js(WATCH)
+    js(CLIP_WATCH)
+    front()
     subprocess.run(["/usr/bin/pbcopy"], input="", text=True)
     button = wd("POST", f"/session/{session}/element",
                 {"using": "xpath", "value": "//main//button[contains(., 'Copiar Markdown')]"})
@@ -219,9 +256,11 @@ def t_report_copy():
     shot("informes-copiar")
     js("""const r = new XMLHttpRequest(); r.open('DELETE', `/api/reports/${arguments[0]}`, false);
           r.setRequestHeader('X-MAA-Client', '1'); r.send(); return r.status;""", created)
-    assert seen == "Markdown copiado", f"aviso: {seen or 'ninguno'}"
+    log = clip_log()
+    print(f"        portapapeles: {log}", flush=True)
+    assert seen == "Markdown copiado", f"aviso: {seen or 'ninguno'} ({log})"
     text = clipboard()
-    assert "Informe copiado en Safari" in text and text.count("\n") > 20, f"portapapeles: {text[:200]!r}"
+    assert "Informe copiado en Safari" in text and text.count("\n") > 20, f"portapapeles: {text[:200]!r} ({log})"
     return f"{len(text)} caracteres de Markdown en el portapapeles"
 
 

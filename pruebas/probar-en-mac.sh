@@ -98,6 +98,33 @@ echo "  Evaluación de Gatekeeper (se espera «rejected»: no está notarizada; 
 spctl --assess --type execute -vv "$APP" 2>&1 | sed 's/^/    /' || true
 if command -v syspolicy_check >/dev/null; then syspolicy_check distribution "$APP" 2>&1 | head -20 | sed 's/^/    /' || true; fi
 
+say "Gatekeeper: lo que ve el cliente al abrir la app descargada por primera vez"
+# Comparación: una app mínima firmada igual (ad hoc, sin notarizar) para distinguir lo que es propio de esta app.
+CTRL="$HOME/Control.app"; rm -rf "$CTRL"; mkdir -p "$CTRL/Contents/MacOS"
+printf 'int main(void){return 0;}' | clang -x c - -o "$CTRL/Contents/MacOS/Control" -mmacosx-version-min=11.0
+cat > "$CTRL/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>CFBundleExecutable</key><string>Control</string>
+<key>CFBundleIdentifier</key><string>com.ejemplo.control</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>
+PLIST
+codesign --force --sign - "$CTRL" 2>/dev/null
+if command -v syspolicy_check >/dev/null; then
+  echo "  App de comparación (mínima, firma ad hoc):"; syspolicy_check distribution "$CTRL" 2>&1 | grep -E "Severity|Full Error|passed|failed" | sed 's/^/    /'
+fi
+open "$APP" 2>/dev/null; sleep 8
+screencapture -x "$OUT/gatekeeper-primera-vez.png"
+GK=$(spctl --status 2>&1); echo "  Gatekeeper en este Mac: $GK"
+if pgrep -f "/Contents/MacOS/MetaAdsAnalyst" >/dev/null; then
+  if [[ "$GK" == *enabled* ]]; then ko "macOS abrió la app descargada sin pedir confirmación"; else warn "Gatekeeper está desactivado en este Mac de pruebas"; fi
+  pkill -f "/Contents/MacOS/MetaAdsAnalyst"; wait_down 20; sleep 2; rm -rf "$DATA" "$PROGS"  # la primera apertura, desde cero
+else
+  ok "macOS pide confirmación antes de abrirla (captura: gatekeeper-primera-vez.png)"
+fi
+log show --last 2m --style compact --predicate 'process == "syspolicyd"' 2>/dev/null \
+  | grep -iE "meta ads analyst|MetaAdsAnalyst|xprotect|malware|damaged|notari" | tail -15 | cut -c1-260 | sed 's/^/    /'
+killall CoreServicesUIAgent 2>/dev/null; sleep 1
+
 say "Primera apertura (el cliente ya ha confirmado «Abrir igualmente»)"
 # La aprobación del cliente se simula quitando la marca a la app; los archivos internos la conservan, como pasa de
 # verdad, y el lanzador tiene que instalar el programa sin ella.
@@ -129,6 +156,9 @@ say "API (modo demo, análisis, informes, Llavero, HTTPS con Meta)"
 
 say "Interfaz en Safari"
 pkill -x Safari 2>/dev/null; sleep 1
+# Primera apertura de Safari antes de controlarlo: en los Mac con Intel de GitHub tarda tanto que safaridriver
+# se rinde («session timed out while connecting to a Safari instance»).
+open -g -a Safari; sleep 20; osascript -e 'tell application "Safari" to quit' 2>/dev/null; sleep 3; pkill -x Safari 2>/dev/null
 if sudo -n safaridriver --enable 2>/dev/null; then
   safaridriver -p 4444 & DRIVER=$!; sleep 2
   "$PY" -I -X utf8 "$HERE/navegador.py" 4444 "$OUT/safari" "$PORT" || ko "interfaz en Safari"
