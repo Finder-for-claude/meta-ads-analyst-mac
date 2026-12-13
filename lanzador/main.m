@@ -113,6 +113,12 @@ static void RemoveQuarantine(NSString *root) {
     fts_close(walk);
 }
 
+// Abre un archivo para añadir al final (O_APPEND): el lanzador y Python escriben en el mismo registro sin pisarse.
+static NSFileHandle *AppendTo(NSString *path) {
+    int fd = open(path.fileSystemRepresentation, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0644);
+    return fd < 0 ? nil : [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
+}
+
 // Ejecuta una herramienta del sistema y espera a que termine. Devuelve YES si salió con código 0.
 static BOOL RunTool(NSString *path, NSArray<NSString *> *arguments, NSString **output) {
     NSTask *task = [NSTask new];
@@ -341,12 +347,10 @@ static void IgnoreSignal(int signo) {}
 }
 
 - (void)log:(NSString *)message {
-    NSFileHandle *log = [NSFileHandle fileHandleForWritingAtPath:_logPath];
-    if (log == nil) return;
-    [log seekToEndOfFile];
+    NSFileHandle *log = AppendTo(_logPath);
     NSString *line = [NSString stringWithFormat:@"[lanzador] %@\n", message];
-    [log writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
-    [log closeFile];
+    [log writeData:[line dataUsingEncoding:NSUTF8StringEncoding] error:nil];  // sin excepciones si el disco falla
+    [log closeAndReturnError:nil];
 }
 
 - (void)startServer {
@@ -365,8 +369,7 @@ static void IgnoreSignal(int signo) {}
     [fm createFileAtPath:_logPath contents:nil attributes:nil];  // un registro por arranque
     [self log:[NSString stringWithFormat:@"Meta Ads Analyst %@ (%@) desde %@", _build,
                                          IsAppleSilicon() ? @"Apple Silicon" : @"Intel", NSBundle.mainBundle.bundlePath]];
-    NSFileHandle *output = [NSFileHandle fileHandleForWritingAtPath:_logPath] ?: [NSFileHandle fileHandleWithNullDevice];
-    [output seekToEndOfFile];
+    NSFileHandle *output = AppendTo(_logPath) ?: [NSFileHandle fileHandleWithNullDevice];
     NSTask *task = [self pythonTaskWithArguments:@[ @"--exit-with-parent" ] output:output];
     __weak AppDelegate *weakSelf = self;
     task.terminationHandler = ^(NSTask *ended) {
