@@ -66,10 +66,10 @@ static int ServerPort(void) {
     return (port > 0 && port < 65536) ? port : 8765;
 }
 
-// Pregunta al servidor local por /api/health. YES si responde Meta Ads Analyst.
-static BOOL ServerIsOurs(int port) {
+// Conexión TCP a 127.0.0.1:<puerto> con tiempos máximos de 2 s; -1 si nadie escucha.
+static int ConnectLocal(int port) {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return NO;
+    if (fd < 0) return -1;
     struct timeval timeout = {2, 0};
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
@@ -81,8 +81,28 @@ static BOOL ServerIsOurs(int port) {
     addr.sin_family = AF_INET;
     addr.sin_port = htons((uint16_t)port);
     addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+// YES si algún programa escucha en el puerto.
+static BOOL PortAnswers(int port) {
+    int fd = ConnectLocal(port);
+    if (fd < 0) return NO;
+    close(fd);
+    return YES;
+}
+
+// Pregunta al servidor local por /api/health. YES si responde Meta Ads Analyst de esta cuenta de usuario (el de
+// otra cuenta del Mac no se reutiliza: se verían sus datos; las versiones sin «owner» se dan por propias).
+static BOOL ServerIsOurs(int port) {
+    int fd = ConnectLocal(port);
+    if (fd < 0) return NO;
     BOOL ours = NO;
-    if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0) {
+    {
         char request[128];
         int length = snprintf(request, sizeof(request), "GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n", port);
         if (length > 0 && send(fd, request, (size_t)length, 0) == length) {
@@ -93,7 +113,10 @@ static BOOL ServerIsOurs(int port) {
                 total += (size_t)got;
             }
             reply[total] = '\0';
-            ours = strstr(reply, " 200 ") != NULL && strstr(reply, "\"Meta Ads Analyst\"") != NULL;
+            char owner[48];
+            snprintf(owner, sizeof(owner), "\"owner\":\"uid-%d\"", (int)getuid());
+            ours = strstr(reply, " 200 ") != NULL && strstr(reply, "\"Meta Ads Analyst\"") != NULL &&
+                   (strstr(reply, "\"owner\":") == NULL || strstr(reply, owner) != NULL);
         }
     }
     close(fd);
@@ -146,6 +169,17 @@ static NSString *InstalledBuild(NSString *dir) {
                                                encoding:NSUTF8StringEncoding
                                                   error:nil];
     return text ? Trimmed(text) : nil;
+}
+
+// La instalación es de esta compilación y no le falta nada esencial (por ejemplo, si un limpiador borró archivos).
+static BOOL InstallLooksComplete(NSString *dir, NSString *build) {
+    if (![InstalledBuild(dir) isEqualToString:build]) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    for (NSString *part in @[ @"arrancar.py", @"backend/app/__main__.py", @"backend/app/main.py",
+                              @"frontend/dist/index.html", @"python/lib/python3.13/os.py" ]) {
+        if (![fm fileExistsAtPath:[dir stringByAppendingPathComponent:part]]) return NO;
+    }
+    return [fm isExecutableFileAtPath:[dir stringByAppendingPathComponent:@"python/bin/python3.13"]];
 }
 
 // Bloqueo entre procesos: dos lanzadores a la vez nunca instalan ni borran versiones al mismo tiempo.
@@ -259,6 +293,8 @@ static void IgnoreSignal(int signo) {}
     BOOL _ready;
     BOOL _quitting;
     BOOL _failed;
+    BOOL _installed;  // en este arranque ya se instaló o reparó el programa
+    int _starts;      // arranques del servidor en esta sesión (el registro se vacía solo en el primero)
 }
 
 - (void)applicationWillFinishLaunching:(NSNotification *)notification {
@@ -300,17 +336,23 @@ static void IgnoreSignal(int signo) {}
         return;
     }
     _programDir = [_programs stringByAppendingPathComponent:_version];
-    if ([InstalledBuild(_programDir) isEqualToString:_build]) {
+    if (InstallLooksComplete(_programDir, _build)) {
         [self startServer];
         return;
     }
+    [self installThenStart];
+}
+
+// Instala (o repara) el programa en segundo plano, con la ventana de progreso, y después arranca el servidor.
+- (void)installThenStart {
+    _installed = YES;  // si aun así no arranca, reinstalar otra vez no serviría
     [self showProgress];
     NSString *resources = _resources, *programs = _programs, *programDir = _programDir;
     NSString *version = _version, *build = _build;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *error = nil;
         int lock = LockPrograms(programs);
-        BOOL ok = [InstalledBuild(programDir) isEqualToString:build] ||  // otro lanzador acaba de instalarla
+        BOOL ok = InstallLooksComplete(programDir, build) ||  // otro lanzador acaba de instalarla
                   Install(resources, programs, version, build, &error);
         UnlockPrograms(lock);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -354,19 +396,24 @@ static void IgnoreSignal(int signo) {}
 }
 
 - (void)startServer {
-    if (ServerIsOurs(_port)) {  // ya había uno abierto (por ejemplo, de otra sesión): se muestra su ventana
+    if (ServerIsOurs(_port)) {  // ya estaba abierto (otra copia de la app): se muestra su ventana y esta se cierra
+        [self log:@"Meta Ads Analyst ya estaba abierto: se abre su ventana y esta copia de la app se cierra."];
         _ready = YES;
-        [self openWindow];
+        [self openWindowThenQuit:YES];
         return;
     }
     NSFileManager *fm = NSFileManager.defaultManager;
     if (![fm isExecutableFileAtPath:[self python]]) {
         [fm removeItemAtPath:[_programDir stringByAppendingPathComponent:@"instalado.txt"] error:nil];
+        if (!_installed) {
+            [self installThenStart];
+            return;
+        }
         [self fail:@"La instalación de Meta Ads Analyst está incompleta"
             detail:@"Vuelve a abrir la app para que se instale de nuevo."];
         return;
     }
-    [fm createFileAtPath:_logPath contents:nil attributes:nil];  // un registro por arranque
+    if (_starts++ == 0) [fm createFileAtPath:_logPath contents:nil attributes:nil];  // un registro por apertura
     [self log:[NSString stringWithFormat:@"Meta Ads Analyst %@ (%@) desde %@", _build,
                                          IsAppleSilicon() ? @"Apple Silicon" : @"Intel", NSBundle.mainBundle.bundlePath]];
     NSFileHandle *output = AppendTo(_logPath) ?: [NSFileHandle fileHandleWithNullDevice];
@@ -385,16 +432,17 @@ static void IgnoreSignal(int signo) {}
         return;
     }
     _server = task;
-    [self waitForServer:0];
+    [self waitForServer:0 generation:_starts];
 }
 
-- (void)waitForServer:(int)attempt {
-    if (_quitting || _server == nil || _ready) return;
+// `generation` identifica el arranque: si el servidor se reinstala y vuelve a arrancar, la espera anterior se acaba.
+- (void)waitForServer:(int)attempt generation:(int)generation {
+    if (_quitting || _server == nil || _ready || generation != _starts) return;
     int port = _port;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL up = ServerIsOurs(port);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (self->_quitting || self->_server == nil || self->_ready) return;
+            if (self->_quitting || self->_server == nil || self->_ready || generation != self->_starts) return;
             if (up) {
                 self->_ready = YES;
                 [self log:@"Servidor listo."];
@@ -411,7 +459,7 @@ static void IgnoreSignal(int signo) {}
                 return;
             }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-                [self waitForServer:attempt + 1];
+                [self waitForServer:attempt + 1 generation:generation];
             });
         });
     });
@@ -423,11 +471,16 @@ static void IgnoreSignal(int signo) {}
     [self log:[NSString stringWithFormat:@"El servidor terminó (código %d).", status]];
     if (_quitting || _failed) return;  // al salir, applicationShouldTerminate se encarga
     if (reason == NSTaskTerminationReasonExit && status == 0) {
-        if (!_ready && ServerIsOurs(_port)) {  // ya había otro abierto: Python mostró su ventana
-            _ready = YES;
-            return;
-        }
-        [NSApp terminate:nil];  // se cerró de forma ordenada (por ejemplo, desde el Monitor de Actividad)
+        // Se cerró de forma ordenada (por ejemplo, desde el Monitor de Actividad) o, antes de estar listo, porque
+        // otra copia de la app ya lo tenía abierto (Python mostró su ventana): en los dos casos esta app sobra.
+        [NSApp terminate:nil];
+        return;
+    }
+    if (!_ready && !_installed && !PortAnswers(_port)) {  // archivos dañados o borrados: se reinstala una vez
+        [self log:[NSString stringWithFormat:@"El servidor no arrancó (código %d): se reinstala el programa.", status]];
+        [NSFileManager.defaultManager removeItemAtPath:[_programDir stringByAppendingPathComponent:@"instalado.txt"]
+                                                 error:nil];
+        [self installThenStart];
         return;
     }
     [self fail:_ready ? @"Meta Ads Analyst se ha cerrado de forma inesperada" : @"No se pudo abrir Meta Ads Analyst"
@@ -447,6 +500,10 @@ static void IgnoreSignal(int signo) {}
 
 // Abre otra ventana del programa: Python ve que el servidor ya está en marcha y solo muestra la ventana.
 - (void)openWindow {
+    [self openWindowThenQuit:NO];
+}
+
+- (void)openWindowThenQuit:(BOOL)quit {
     if (!_ready) return;
     [self log:@"Se abre una ventana."];
     NSTask *task = [self pythonTaskWithArguments:@[] output:[NSFileHandle fileHandleWithNullDevice]];
@@ -456,9 +513,14 @@ static void IgnoreSignal(int signo) {}
         dispatch_async(dispatch_get_main_queue(), ^{
             AppDelegate *strongSelf = weakSelf;
             if (strongSelf) [strongSelf->_helpers removeObject:ended];
+            if (quit) [NSApp terminate:nil];
         });
     };
-    if ([task launchAndReturnError:nil]) [_helpers addObject:task];
+    if ([task launchAndReturnError:nil]) {
+        [_helpers addObject:task];
+    } else if (quit) {
+        [NSApp terminate:nil];
+    }
 }
 
 - (void)openWindowAction:(id)sender {
