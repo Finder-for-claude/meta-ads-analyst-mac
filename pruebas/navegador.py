@@ -232,6 +232,65 @@ def t_entity_and_copy():
     return f"{entity_id} en el portapapeles"
 
 
+DOWNLOADS = Path.home() / "Downloads"
+
+
+def new_download(before: set[str], suffix: str, timeout: float = 20) -> Path | None:
+    """El archivo nuevo de Descargas con esa extensión (Safari lo escribe primero como .download)."""
+    end = time.time() + timeout
+    while time.time() < end:
+        for f in DOWNLOADS.glob(f"*{suffix}"):
+            if f.name not in before and f.stat().st_size > 0:
+                return f
+        time.sleep(0.5)
+    return None
+
+
+def t_downloads():
+    """Descargas desde Safari: «Exportar tabla (CSV)» (archivo creado en el navegador) y el .md de un informe
+    (archivo del servidor). Las dos deben acabar en Descargas, completas."""
+    DOWNLOADS.mkdir(exist_ok=True)
+    before = {f.name for f in DOWNLOADS.iterdir()}
+    wd("POST", f"/session/{session}/url", {"url": APP + "/campanas"})
+    wait_ready()
+    js(WATCH)
+    front()
+    button = wd("POST", f"/session/{session}/element",
+                {"using": "xpath", "value": "//main//button[contains(., 'Exportar tabla (CSV)')]"})
+    wd("POST", f"/session/{session}/element/{next(iter(button.values()))}/click", {})
+    csv_file = new_download(before, ".csv")
+    shot("descarga-csv")
+    assert csv_file, "el CSV no llegó a Descargas"
+    text = csv_file.read_text(encoding="utf-8-sig")
+    assert text.count("\n") >= 2 and ";" in text.splitlines()[0], text[:200]  # cabecera + filas, separador «;»
+
+    created = js("""
+        const acc = document.querySelector('select[aria-label="Cuenta publicitaria"]').value;
+        const r = new XMLHttpRequest();
+        r.open('POST', `/api/accounts/${acc}/reports`, false);
+        r.setRequestHeader('Content-Type', 'application/json');
+        r.setRequestHeader('X-MAA-Client', '1');
+        r.send(JSON.stringify({title: 'Informe descargado en Safari'}));
+        return r.status === 200 ? JSON.parse(r.responseText).id : 'HTTP ' + r.status;""")
+    assert isinstance(created, int), created
+    wd("POST", f"/session/{session}/url", {"url": APP + "/informes"})
+    wait_ready()
+    front()
+    link = wd("POST", f"/session/{session}/element",
+              {"using": "css selector", "value": f'main a[href="/api/reports/{created}/download?format=md"]'})
+    wd("POST", f"/session/{session}/element/{next(iter(link.values()))}/click", {})
+    md_file = new_download(before | {csv_file.name}, ".md")
+    shot("descarga-informe")
+    js("""const r = new XMLHttpRequest(); r.open('DELETE', `/api/reports/${arguments[0]}`, false);
+          r.setRequestHeader('X-MAA-Client', '1'); r.send(); return r.status;""", created)
+    assert md_file, "el informe .md no llegó a Descargas"
+    body = md_file.read_text(encoding="utf-8")
+    assert "Informe descargado en Safari" in body and len(body) > 5000, body[:200]
+    problems = errors()
+    assert not problems, problems
+    return f"{csv_file.name} ({csv_file.stat().st_size} B) y {md_file.name} ({len(body)} caracteres)"
+
+
 def t_report_copy():
     """«Copiar Markdown» copia un texto que primero hay que pedir al servidor (el caso difícil en Safari)."""
     created = js("""
@@ -282,7 +341,8 @@ def main() -> None:
         wd("POST", f"/session/{session}/window/rect", {"width": 1500, "height": 950})
         for name, fn in (("abrir el programa", t_open), ("funciones de Safari", t_safari_features),
                          ("desplegables", t_selects), ("todas las páginas", t_pages),
-                         ("detalle y copiar", t_entity_and_copy), ("copiar un informe", t_report_copy)):
+                         ("detalle y copiar", t_entity_and_copy), ("copiar un informe", t_report_copy),
+                         ("descargas", t_downloads)):
             check(name, fn)
     finally:
         wd("DELETE", f"/session/{session}")

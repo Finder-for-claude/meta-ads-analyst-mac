@@ -226,6 +226,10 @@ else
   warn "sin paquete de pruebas"
 fi
 
+# Riesgos al descargar, descomprimir, abrir y usar la app (Utilidad de Archivos, App Translocation, segunda copia,
+# puerto ocupado, otra cuenta, rutas raras, exFAT, disco lleno, instalación interrumpida o dañada, cortafuegos…).
+. "$HERE/riesgos.sh"
+
 say "Gatekeeper: lo que ve el cliente al abrir la app descargada por primera vez (copia sin abrir)"
 # Comparación: una app mínima firmada igual (ad hoc, sin notarizar) para distinguir lo que es propio de esta app.
 CTRL="$HOME/Control.app"; rm -rf "$CTRL"; mkdir -p "$CTRL/Contents/MacOS"
