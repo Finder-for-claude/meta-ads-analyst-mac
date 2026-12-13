@@ -26,6 +26,7 @@
 #include <netinet/in.h>
 #include <signal.h>
 #include <sys/file.h>
+#include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
 #include <sys/xattr.h>
@@ -198,6 +199,20 @@ static void UnlockPrograms(int fd) {
 
 // Descomprime el programa en una carpeta temporal y la renombra al final: si algo falla (o se apaga el Mac a
 // mitad), nunca queda una instalación a medias con la marca de completa.
+static const long long kInstallBytes = 150LL * 1000 * 1000;  // programa + Python instalados ocupan unos 100 MB
+static NSString *const kNoSpace = @"No queda espacio libre suficiente en el disco para instalar Meta Ads Analyst "
+                                  @"(hacen falta unos 150 MB). Libera espacio y vuelve a abrir la app.";
+
+// Espacio libre del disco donde está `path` (incluido el que macOS puede liberar solo); -1 si no se sabe.
+static long long FreeBytes(NSString *path) {
+    NSNumber *capacity = nil;
+    [[NSURL fileURLWithPath:path] getResourceValue:&capacity forKey:NSURLVolumeAvailableCapacityForImportantUsageKey error:nil];
+    if (capacity.longLongValue > 0) return capacity.longLongValue;
+    struct statfs fs;
+    if (statfs(path.fileSystemRepresentation, &fs) == 0) return (long long)fs.f_bavail * (long long)fs.f_bsize;
+    return -1;
+}
+
 static BOOL Install(NSString *resources, NSString *root, NSString *version, NSString *build, NSString **error) {
     NSFileManager *fm = NSFileManager.defaultManager;
     NSString *dir = [root stringByAppendingPathComponent:version];
@@ -212,6 +227,11 @@ static BOOL Install(NSString *resources, NSString *root, NSString *version, NSSt
         }
     }
     [fm removeItemAtPath:tmp error:nil];
+    long long available = FreeBytes(root);
+    if (available >= 0 && available < kInstallBytes) {
+        *error = kNoSpace;
+        return NO;
+    }
     NSError *fsError = nil;
     if (![fm createDirectoryAtPath:tmp withIntermediateDirectories:YES attributes:nil error:&fsError]) {
         *error = [NSString stringWithFormat:@"No se pudo crear %@: %@", tmp, fsError.localizedDescription];
@@ -221,7 +241,9 @@ static BOOL Install(NSString *resources, NSString *root, NSString *version, NSSt
         NSString *output = nil;
         NSString *archive = [resources stringByAppendingPathComponent:part];
         if (!RunTool(@"/usr/bin/tar", @[ @"-xzf", archive, @"-C", tmp ], &output)) {
-            *error = [NSString stringWithFormat:@"No se pudo descomprimir %@: %@", part, output];
+            *error = [output rangeOfString:@"No space left"].location != NSNotFound
+                         ? kNoSpace
+                         : [NSString stringWithFormat:@"No se pudo descomprimir %@: %@", part, output];
             [fm removeItemAtPath:tmp error:nil];
             return NO;
         }
