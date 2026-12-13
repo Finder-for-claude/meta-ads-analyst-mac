@@ -512,6 +512,7 @@ def main() -> None:
     (prog / "version.txt").write_text(f"{version} {build}\n", encoding="utf-8", newline="\n")
     precompile(prog / "backend", "backend")
     program_files = check_program(prog)
+    program_size = sum(p.stat().st_size for p in prog.rglob("*") if p.is_file())
     payloads = {"programa.tar.gz": stage / "programa.tar.gz"}
     write_targz(payloads["programa.tar.gz"], lambda tar: add_tree(tar, prog, "", {}, mtime))
 
@@ -559,9 +560,8 @@ def main() -> None:
 
     print(f"\n  Listo en {time.time() - started:.0f} s: {target}")
     print(f"  {target.stat().st_size / 1e6:.1f} MB, {count} archivos en la app; SHA-256 {sha256(target)}")
-    print(f"  Programa: {len(program_files)} archivos. Instalado ocupa unos "
-          f"{(max(sizes.values()) + sum(p.stat().st_size for p in OUT.glob('*.zip')) * 0) / 1e6:.0f} MB "
-          f"de Python + el programa.")
+    print(f"  Programa: {len(program_files)} archivos. Instalado en el Mac ocupa unos "
+          f"{(max(sizes.values()) + program_size) / 1e6:.0f} MB.")
     if args.pruebas:
         print(f"  Pruebas: {OUT / f'pruebas-mac-{version}.tar.gz'}")
     print()
