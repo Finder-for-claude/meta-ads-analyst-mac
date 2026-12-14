@@ -74,7 +74,7 @@ El icono (`lanzador/AppIcon.icns`) se genera con `lanzador/crear-icono.ps1`, con
 
 1. Ejecuta `empaquetar-mac.bat --pruebas`. Genera además `entrega\pruebas-mac-<versión>.tar.gz`, con las
    pruebas del servidor y pytest.
-2. Publica los dos archivos en una *release* de prueba del repositorio privado.
+2. Publica los dos archivos en una *release* de prueba del repositorio de pruebas.
 3. Lanza el flujo «Probar en Mac» (`pruebas.yml`) con el nombre de esa release.
 
 `pruebas/probar-en-mac.sh` hace en cada Mac lo mismo que un cliente y comprueba cada paso. Por defecto prueba en
@@ -94,8 +94,13 @@ Edge de esos Macs se marcan como ya usados, como en el Mac de un cliente:
 7. Vuelve a abrirla sin reinstalar, y también desde `/Applications` de solo lectura.
 8. Abre el programa en Safari como navegador predeterminado (`MAA_NAVEGADOR=predeterminado`).
 9. Ejecuta todas las pruebas del servidor (pytest) con el Python incluido.
-10. Abre una copia sin aprobar y comprueba que macOS muestra el aviso de Gatekeeper y no la deja arrancar
+10. Prueba los riesgos de descargar, descomprimir, abrir y usar la app (`pruebas/riesgos.sh`): el zip,
+    la Utilidad de Archivos, App Translocation, Descargas, Escritorio y exFAT, segunda copia, puerto ocupado
+    (también con la ventana de aviso real), otra cuenta de usuario, rutas con acentos y emoji, disco lleno,
+    instalación interrumpida, programa dañado, cortafuegos y programas que ejecuta la app (`pruebas/programas.py`).
+    Si la app se queda abierta cuando no debe, guarda su pila (`pila-*.txt`) y una captura.
+11. Abre una copia sin aprobar y comprueba que macOS muestra el aviso de Gatekeeper y no la deja arrancar
     (captura `gatekeeper-primera-vez.png`).
 
-El resultado de la 1.0.8 (13-12-2026), en macOS 27.0.1, 26.7.3 y 15.8.3, está en `docs/ARQUITECTURA.md` del
-proyecto (sección 7, *Paquete para macOS*).
+El resultado de la 1.0.9 (14-12-2026), en macOS 27.0.1, 26.7.3 (Apple Silicon e Intel) y 15.8.3, está en
+`docs/ARQUITECTURA.md` del proyecto (sección 7, *Paquete para macOS*).
