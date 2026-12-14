@@ -97,8 +97,7 @@ SI ALGO NO FUNCIONA
       xattr -dr com.apple.quarantine "/Applications/Meta Ads Analyst.app"
 - «El puerto 8765 lo está usando otro programa»: cierra el otro programa y vuelve a abrir la app.
 - «Meta Ads Analyst ya está abierto en otra cuenta de usuario»: sal del programa en esa cuenta del Mac
-  (o cierra su sesión) y vuelve a abrir la app. Si acabas de salir del programa en otra cuenta, macOS
-  reserva el puerto un momento: espera un minuto antes de abrirlo en esta.
+  (o cierra su sesión) y vuelve a abrir la app.
 - «No queda espacio libre suficiente en el disco»: libera al menos 150 MB y vuelve a abrir la app.
 - Si la app dice que la instalación está incompleta o no arranca después de limpiar el disco, vuelve a
   abrirla: se instala de nuevo sola. Tus datos no se pierden.

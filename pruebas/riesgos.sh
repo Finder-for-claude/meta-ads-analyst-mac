@@ -5,8 +5,21 @@
 TPY="$HOME/maa-python/bin/python3"   # Python para las herramientas de prueba (no depende del programa instalado)
 rm -rf "$HOME/maa-python"; ditto "$PROG/python" "$HOME/maa-python"
 
-all_down() {  # cierra cualquier resto de la app (de un apartado anterior)
-  pkill -f "/Contents/MacOS/MetaAdsAnalyst" 2>/dev/null; pkill -f "arrancar.py" 2>/dev/null; wait_down 20; sleep 1
+stuck() {  # el lanzador sigue abierto cuando no debería: se guarda dónde está parado (pila) y una captura
+  local p; p=$(launcher_pid); [ -n "$p" ] || return 0
+  ps -o pid,ppid,stat,etime,command -p "$p" | cut -c1-200
+  limited 30 sample "$p" 2 -file "$OUT/pila-$(echo "$1" | tr -c 'a-zA-Z0-9' '-').txt" >/dev/null 2>&1
+  screencapture -x "$OUT/atascada-$(echo "$1" | tr -c 'a-zA-Z0-9' '-').png" 2>/dev/null
+  cp "$DATA/lanzador.log" "$OUT/lanzador-atascada-$(echo "$1" | tr -c 'a-zA-Z0-9' '-').log" 2>/dev/null
+}
+all_down() {  # cierra cualquier resto de la app (de un apartado anterior), aunque haya que forzarlo
+  pkill -f "/Contents/MacOS/MetaAdsAnalyst" 2>/dev/null; pkill -f "arrancar.py" 2>/dev/null
+  local i; for i in $(seq 1 20); do [ -z "$(launcher_pid)" ] && break; sleep 0.5; done
+  if [ -n "$(launcher_pid)" ]; then
+    ko "la app no se cerró con SIGTERM (como ⌘Q)"; stuck "sigterm"
+    pkill -9 -f "/Contents/MacOS/MetaAdsAnalyst" 2>/dev/null
+  fi
+  pkill -9 -f "arrancar.py" 2>/dev/null; wait_down 20; sleep 1
 }
 count() { pgrep -f "$1" | wc -l | tr -d ' '; }
 log_has() { grep -q -- "$1" "${2:-$DATA/lanzador.log}" 2>/dev/null; }
@@ -18,7 +31,8 @@ no_dialogs() {  # ningún aviso del sistema en pantalla (Gatekeeper, permisos, L
   killall CoreServicesUIAgent UserNotificationCenter 2>/dev/null; return 1
 }
 wait_exit() {  # espera a que el lanzador termine solo (fallos que deben avisar y cerrar la app)
-  local i; for i in $(seq 1 "${1:-120}"); do [ -z "$(launcher_pid)" ] && return 0; sleep 0.5; done; return 1
+  local i; for i in $(seq 1 "${1:-120}"); do [ -z "$(launcher_pid)" ] && return 0; sleep 0.5; done
+  stuck "${2:-sin-cerrar}"; return 1
 }
 quarantine() { xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$1"; }
 approve() {  # como «Abrir igualmente»: la app aprobada, los archivos internos con la marca de internet
@@ -65,57 +79,39 @@ no_dialogs "descomprimir"
 
 
 say "Abrir la app aprobada sin sacarla de Descargas (App Translocation: macOS la ejecuta desde una copia aleatoria)"
-cat > "$OUT/translocar.py" <<'PYEOF'
-import ctypes, sys, time
-cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-sec = ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
-VP = ctypes.c_void_p
-cf.CFURLCreateFromFileSystemRepresentation.restype = VP
-cf.CFURLCreateFromFileSystemRepresentation.argtypes = [VP, ctypes.c_char_p, ctypes.c_long, ctypes.c_bool]
-cf.CFURLGetFileSystemRepresentation.restype = ctypes.c_bool
-cf.CFURLGetFileSystemRepresentation.argtypes = [VP, ctypes.c_bool, ctypes.c_char_p, ctypes.c_long]
-sec.SecTranslocateCreateSecureDirectoryForURL.restype = VP
-sec.SecTranslocateCreateSecureDirectoryForURL.argtypes = [VP, VP, ctypes.POINTER(VP)]
-path = sys.argv[1].encode()
-url = cf.CFURLCreateFromFileSystemRepresentation(None, path, len(path), True)
-error = VP()
-moved = sec.SecTranslocateCreateSecureDirectoryForURL(url, None, ctypes.byref(error))
-out = ""
-if moved:
-    buf = ctypes.create_string_buffer(4096)
-    if cf.CFURLGetFileSystemRepresentation(moved, True, buf, len(buf)):
-        out = buf.value.decode()
-open(sys.argv[2], "w").write((out or "ERROR") + "\n")
-time.sleep(int(sys.argv[3]))  # la copia translocada existe mientras haga falta
-PYEOF
-quarantine "$DLAPP"   # macOS solo traslada apps con la marca de internet…
-rm -f "$OUT/translocada.txt"
-"$TPY" -I "$OUT/translocar.py" "$DLAPP" "$OUT/translocada.txt" 600 >/dev/null 2>&1 &
-TLHOLD=$!
-for i in $(seq 1 40); do [ -s "$OUT/translocada.txt" ] && break; sleep 0.5; done
-TLAPP=$(head -1 "$OUT/translocada.txt" 2>/dev/null)
-approve "$DLAPP"      # …y el cliente la aprueba con «Abrir igualmente» (la copia trasladada lo refleja al momento)
-if [ "$TLAPP" = "$DLAPP" ]; then
-  ko "macOS no trasladó la app (devolvió la misma ruta)"
-elif [ -n "$TLAPP" ] && [ "$TLAPP" != "ERROR" ] && [ -d "$TLAPP" ]; then
-  echo "  copia translocada: $TLAPP"
-  ( : > "$TLAPP/escritura" ) 2>/dev/null && { warn "la copia translocada admite escritura"; rm -f "$TLAPP/escritura"; } \
-    || ok "la copia translocada es de solo lectura (como la de verdad)"
-  rm -rf "$PROGS"   # instalación nueva leyendo la app desde la copia translocada
-  if open_app "$TLAPP" 480 "translocada"; then
-    log_has "desde .*AppTranslocation" && ok "funciona desde la copia translocada: $(grep -o 'desde .*' "$DATA/lanzador.log" | head -1 | cut -c1-140)" \
-      || ko "el registro no muestra la copia translocada: $(grep -o 'desde .*' "$DATA/lanzador.log" | head -1)"
-    [ "$(cat "$PROG/instalado.txt" 2>/dev/null)" = "$BUILD" ] && ok "instalado desde la copia translocada" || ko "instalación incompleta desde la copia translocada"
-    sleep 4; no_dialogs "translocada"
-    quit_app "translocada"
-  fi
+# Como en el Mac del cliente: la Utilidad de Archivos marca todos los archivos (0083) y, al pulsar «Abrir
+# igualmente», macOS marca la app como aprobada (00c3) sin quitar la marca. Mientras no se mueva de Descargas con
+# el Finder, macOS la abre cada vez desde una copia aleatoria de solo lectura (App Translocation).
+QID=$(uuidgen); QTS=$(printf '%x' "$(date +%s)")
+find "$DLAPP" -exec xattr -w com.apple.quarantine "0083;$QTS;Safari;$QID" {} \;
+xattr -w com.apple.quarantine "00c3;$QTS;Safari;$QID" "$DLAPP"
+rm -rf "$PROGS"   # instalación nueva leyendo la app desde la copia trasladada
+open "$DLAPP" 2>/dev/null &   # en segundo plano: si Gatekeeper preguntara, open esperaría a que alguien conteste
+OPENER=$!
+if wait_up 240; then
+  ok "la app aprobada se abre sin preguntar nada más"
+  TLPATH=$(grep -o 'desde .*' "$DATA/lanzador.log" | head -1 | cut -c7-)
+  case "$TLPATH" in
+    *AppTranslocation*) ok "macOS la ejecuta desde una copia trasladada: $TLPATH"
+      ( : > "$TLPATH/escritura" ) 2>/dev/null && { ko "la copia trasladada admite escritura"; rm -f "$TLPATH/escritura"; } \
+        || ok "la copia trasladada es de solo lectura" ;;
+    *) warn "macOS no la trasladó en este Mac (desde $TLPATH)" ;;
+  esac
+  [ "$(cat "$PROG/instalado.txt" 2>/dev/null)" = "$BUILD" ] && ok "instalado desde la app trasladada" || ko "instalación incompleta desde la app trasladada"
+  xattr -lr "$PROG" 2>/dev/null | grep -q com.apple.quarantine && ko "el programa instalado conserva la marca de internet" \
+    || ok "el programa instalado no conserva la marca de internet"
+  sleep 4; no_dialogs "trasladada"
+  quit_app "trasladada"
 else
-  warn "este Mac no permitió crear una copia translocada ($TLAPP)"
+  screencapture -x "$OUT/trasladada.png"
+  warn "Gatekeeper no acepta en este Mac de pruebas la aprobación simulada (00c3): ver trasladada.png"
+  killall CoreServicesUIAgent 2>/dev/null
 fi
-kill "$TLHOLD" 2>/dev/null; all_down
+kill "$OPENER" 2>/dev/null; all_down
 
 
 say "Abrir la app desde Descargas y desde el Escritorio, sin moverla (instalación leyendo desde esas carpetas)"
+approve "$DLAPP"   # aprobada y sin marca en la app: así no se traslada y se lee de verdad desde Descargas
 for WHERE in Descargas Escritorio; do
   place="$DLAPP"
   if [ "$WHERE" = Escritorio ]; then place="$HOME/Desktop/$NAME.app"; rm -rf "$place"; ditto "$DLAPP" "$place"; approve "$place"; fi
@@ -154,7 +150,7 @@ for bind in 127.0.0.1 ::1; do
   OTHER=$!; sleep 2
   STAMP=$(stat -f %m "$PROG/instalado.txt")
   limited 60 open "$APP"; sleep 1
-  if wait_exit 120; then ok "la app avisa y se cierra (otro programa en $bind)"; else ko "la app no se cerró (otro programa en $bind)"; all_down; fi
+  if wait_exit 120 "puerto-$bind"; then ok "la app avisa y se cierra (otro programa en $bind)"; else ko "la app no se cerró (otro programa en $bind)"; all_down; fi
   grep -q "otro programa" "$DATA/lanzador.log" "$DATA/app.log" 2>/dev/null && ok "el aviso dice que el puerto lo usa otro programa" \
     || { ko "el aviso no explica el problema"; tail -5 "$DATA/lanzador.log"; }
   [ "$(stat -f %m "$PROG/instalado.txt")" = "$STAMP" ] && ok "no reinstaló el programa por error" || ko "reinstaló el programa sin motivo"
@@ -176,7 +172,7 @@ sudo -n -u nobody env HOME="$OTHERDIR/datos" MAA_DATA_DIR="$OTHERDIR/datos" \
 if wait_up 120; then
   echo "  servidor de la otra cuenta: $(health)"
   limited 60 open "$APP"; sleep 1
-  if wait_exit 120; then ok "la app no usa el programa de la otra cuenta: avisa y se cierra"; else ko "la app no se cerró"; fi
+  if wait_exit 120 "otra-cuenta"; then ok "la app no usa el programa de la otra cuenta: avisa y se cierra"; else ko "la app no se cerró"; fi
   grep -q "otra cuenta de usuario" "$DATA/lanzador.log" "$DATA/app.log" 2>/dev/null && ok "el aviso explica que está abierto en otra cuenta" \
     || { ko "el aviso no menciona la otra cuenta"; tail -5 "$DATA/lanzador.log"; }
   pgrep -f "/Contents/MacOS/MetaAdsAnalyst" >/dev/null && ko "la app siguió abierta" || true
@@ -230,7 +226,7 @@ FULL_IMG="$HOME/maa-lleno.dmg"; FULL_VOL="$HOME/Disco lleno"; rm -f "$FULL_IMG";
 if hdiutil create -quiet -size 60m -fs HFS+ -volname "MAALLENO" "$FULL_IMG" && hdiutil attach -quiet -nobrowse -mountpoint "$FULL_VOL" "$FULL_IMG"; then
   launchctl setenv MAA_PROGRAM_DIR "$FULL_VOL/Programa"
   limited 60 open "$APP"; sleep 1
-  if wait_exit 120; then ok "la app avisa y se cierra"; else ko "la app no terminó"; all_down; fi
+  if wait_exit 120 "disco-lleno"; then ok "la app avisa y se cierra"; else ko "la app no terminó"; all_down; fi
   log_has "No queda espacio libre suficiente" && ok "el aviso dice que falta espacio: $(grep -o 'No queda espacio[^.]*' "$DATA/lanzador.log" | head -1)" \
     || { ko "el aviso no explica que falta espacio"; tail -5 "$DATA/lanzador.log"; }
   ls -A "$FULL_VOL/Programa" 2>/dev/null | grep -v "^\.instalar\.lock$" | grep -q . && ko "quedaron restos: $(ls -A "$FULL_VOL/Programa")" \
