@@ -25,6 +25,7 @@
 #include <fts.h>
 #include <netinet/in.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/socket.h>
@@ -306,18 +307,27 @@ static void RemoveOtherVersions(NSString *root, NSString *version) {
     UnlockPrograms(lock);
 }
 
-// Último recurso al salir: si la app no ha terminado de cerrarse en `seconds`, se cierra a la fuerza (y el servidor,
-// si sigue abierto). En un Mac con Intel se vio que, tras mostrar un error, la app a veces no llegaba a cerrarse y
-// las siguientes aperturas iban a parar a ella. Se programa en otro hilo: funciona aunque el principal esté parado.
-static void ExitAfter(double seconds, pid_t server) {
-    static BOOL armed = NO;
-    if (armed) return;
-    armed = YES;
+// Proceso del servidor mientras está abierto (0 si no): lo leen los seguros de salida desde otros hilos.
+static _Atomic pid_t gServerPid = 0;
+
+// Cierra a la fuerza el servidor (si sigue siendo un proceso hijo sin recoger: nunca otro proceso con el mismo
+// número) y la app. Solo para cuando el hilo principal no responde.
+static void ExitNow(int code) {
+    pid_t server = atomic_load(&gServerPid);
+    if (server > 0 && waitpid(server, NULL, WNOHANG) == 0) kill(server, SIGKILL);
+    _exit(code);
+}
+
+// Último recurso al salir: si la app no ha terminado de cerrarse en unos segundos (25 con el servidor abierto, que
+// tiene 15 para cerrarse ordenadamente; 5 sin él), se cierra a la fuerza. Se programa en otro hilo: funciona aunque
+// el principal esté bloqueado (en un Mac con Intel se vio bloqueado por un servicio del sistema).
+static void ExitSoon(void) {
+    static atomic_int armed = 0;
+    if (atomic_exchange(&armed, 1)) return;
+    double seconds = atomic_load(&gServerPid) > 0 ? 25 : 5;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
                    dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                       // Solo si sigue siendo un proceso hijo sin recoger (nunca otro proceso con el mismo número).
-                       if (server > 0 && waitpid(server, NULL, WNOHANG) == 0) kill(server, SIGKILL);
-                       _exit(0);
+                       ExitNow(0);
                    });
 }
 
@@ -359,10 +369,15 @@ static void IgnoreSignal(int signo) {}
     NSFileManager *fm = NSFileManager.defaultManager;
     // Una petición de cierre con SIGTERM (kill, launchd) se trata como ⌘Q: también se cierra el servidor.
     signal(SIGTERM, IgnoreSignal);
-    _sigterm = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+    // La señal se recibe en otro hilo: así el seguro de salida se activa aunque el principal esté bloqueado.
+    _sigterm = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0,
+                                      dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
     __weak AppDelegate *weakSigterm = self;
     dispatch_source_set_event_handler(_sigterm, ^{
-        [weakSigterm quit];
+        ExitSoon();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSigterm quit];
+        });
     });
     dispatch_resume(_sigterm);
     _port = ServerPort();
@@ -487,6 +502,7 @@ static void IgnoreSignal(int signo) {}
         return;
     }
     _server = task;
+    atomic_store(&gServerPid, task.processIdentifier);
     [self waitForServer:0 generation:_starts];
 }
 
@@ -523,6 +539,7 @@ static void IgnoreSignal(int signo) {}
 - (void)server:(NSTask *)task endedWithStatus:(int)status reason:(NSTaskTerminationReason)reason {
     if (task != _server) return;
     _server = nil;
+    atomic_store(&gServerPid, 0);
     [self log:[NSString stringWithFormat:@"El servidor terminó (código %d).", status]];
     if (_quitting || _failed) return;  // al salir, applicationShouldTerminate se encarga
     if (reason == NSTaskTerminationReasonExit && status == 0) {
@@ -600,7 +617,7 @@ static void IgnoreSignal(int signo) {}
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     _quitting = YES;
-    ExitAfter(_server.isRunning ? 25 : 5, _server.isRunning ? _server.processIdentifier : 0);  // también desde el Dock
+    ExitSoon();  // también al salir desde el Dock o al cerrar sesión
     NSTask *task = _server;
     if (task == nil || !task.isRunning) return NSTerminateNow;
     [self log:@"Saliendo: se cierra el servidor."];
@@ -619,10 +636,9 @@ static void IgnoreSignal(int signo) {}
     return NSTerminateLater;
 }
 
-// Salir siempre por aquí (o por applicationShouldTerminate): con el seguro de ExitAfter.
+// Salir siempre por aquí (o por applicationShouldTerminate): con el seguro de ExitSoon.
 - (void)quit {
-    // Con el servidor abierto, este tiene 15 s para cerrarse ordenadamente (applicationShouldTerminate).
-    ExitAfter(_server.isRunning ? 25 : 5, _server.isRunning ? _server.processIdentifier : 0);
+    ExitSoon();
     [NSApp terminate:nil];
 }
 
@@ -683,7 +699,25 @@ static void IgnoreSignal(int signo) {}
     _failed = YES;
     [self log:[NSString stringWithFormat:@"ERROR: %@. %@", title, detail ?: @""]];
     [self hideProgress];
+    if (EnvOr(@"MAA_SIN_DIALOGOS", @"").length) {  // pruebas automáticas: sin ventanas que esperen a alguien
+        [self quit];
+        return;
+    }
     [self activate];
+    // Detector de bloqueo: la ventana de aviso usa un servicio del sistema (iconos) que, en un Mac con Intel, se vio
+    // sin responder; la app se quedaba bloqueada sin mostrar nada. Si el aviso no aparece en 30 s, la app se cierra
+    // (el error queda en el registro).
+    static atomic_int alertUp = 0;
+    NSString *logPath = _logPath;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        if (atomic_load(&alertUp)) return;
+        FILE *f = logPath ? fopen(logPath.fileSystemRepresentation, "a") : NULL;
+        if (f) {
+            fputs("[lanzador] La ventana de aviso no llegó a mostrarse (macOS no respondió): la app se cierra.\n", f);
+            fclose(f);
+        }
+        ExitNow(1);
+    });
     NSAlert *alert = [NSAlert new];
     alert.alertStyle = NSAlertStyleCritical;
     alert.messageText = title;
@@ -691,8 +725,11 @@ static void IgnoreSignal(int signo) {}
                                                        _logPath ?: @"(sin registro)"];
     [alert addButtonWithTitle:@"Cerrar"];
     [alert addButtonWithTitle:@"Mostrar el registro"];
-    if (!EnvOr(@"MAA_SIN_DIALOGOS", @"").length &&  // pruebas automáticas: sin ventanas que esperen a alguien
-        [alert runModal] == NSAlertSecondButtonReturn && _logPath) {
+    // Se ejecuta en cuanto el aviso está en pantalla esperando al usuario (su bucle de eventos ya funciona).
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), (__bridge CFTypeRef)NSModalPanelRunLoopMode, ^{
+        atomic_store(&alertUp, 1);
+    });
+    if ([alert runModal] == NSAlertSecondButtonReturn && _logPath) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:_logPath] ]];
     }
     [self quit];

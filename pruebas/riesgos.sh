@@ -159,6 +159,37 @@ for bind in 127.0.0.1 ::1; do
   kill "$OTHER" 2>/dev/null; wait "$OTHER" 2>/dev/null; all_down
 done
 
+say "Un error tal como lo ve el cliente: ventana de aviso (puerto ocupado) y salir con el aviso abierto"
+# Las demás pruebas de errores van sin ventanas (MAA_SIN_DIALOGOS). Esta comprueba la ventana de verdad: que aparece
+# y que la app nunca se queda bloqueada (en un Mac con Intel de pruebas, macOS no llegaba a dibujarla).
+launchctl unsetenv MAA_SIN_DIALOGOS
+"$TPY" -I -m http.server "$PORT" --bind 127.0.0.1 --directory "$OUT" >/dev/null 2>&1 &
+OTHER=$!; sleep 2
+limited 60 open "$APP"; SHOWN=""
+for i in $(seq 1 90); do  # hasta 45 s
+  [ -z "$(launcher_pid)" ] && break
+  "$TPY" -I "$HERE/avisos.py" --todas 2>/dev/null | grep -q "^Meta Ads Analyst |" && { SHOWN=1; break; }
+  sleep 0.5
+done
+if [ -n "$SHOWN" ]; then
+  ok "el cliente ve la ventana de aviso del error"
+  sleep 1; screencapture -x "$OUT/aviso-de-error.png" 2>/dev/null
+  log_has "otro programa" && ok "el error queda en el registro" || ko "el error no está en el registro"
+  pkill -TERM -f "/Contents/MacOS/MetaAdsAnalyst"  # como ⌘Q o «Salir» en el Dock con el aviso abierto
+  if wait_exit 30 "aviso-abierto"; then ok "con el aviso abierto, salir cierra la app"; else ko "con el aviso abierto, la app no se cierra"; fi
+elif [ -z "$(launcher_pid)" ]; then
+  if log_has "no llegó a mostrarse"; then
+    ok "la app no se quedó bloqueada: se cerró sola y dejó el error en el registro"
+    warn "macOS no dibujó la ventana de aviso en este Mac de pruebas (su servicio de iconos no respondió)"
+  else
+    ko "la app se cerró sin mostrar el aviso"; tail -5 "$DATA/lanzador.log"
+  fi
+else
+  ko "la app sigue abierta sin mostrar el aviso (bloqueada)"; stuck "aviso-bloqueado"
+fi
+kill "$OTHER" 2>/dev/null; wait "$OTHER" 2>/dev/null
+launchctl setenv MAA_SIN_DIALOGOS 1; all_down
+
 
 say "Meta Ads Analyst ya abierto en otra cuenta de usuario del Mac"
 # macOS no deja que otra cuenta use un puerto que la anterior acaba de cerrar (TIME_WAIT, unos 30 s).
