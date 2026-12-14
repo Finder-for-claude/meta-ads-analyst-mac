@@ -89,12 +89,28 @@ static int ConnectLocal(int port) {
     return fd;
 }
 
-// YES si algún programa escucha en el puerto.
+// YES si algún programa escucha en el puerto, en 127.0.0.1 o en ::1 («localhost» en macOS es primero ::1).
 static BOOL PortAnswers(int port) {
     int fd = ConnectLocal(port);
+    if (fd >= 0) {
+        close(fd);
+        return YES;
+    }
+    fd = socket(AF_INET6, SOCK_STREAM, 0);
     if (fd < 0) return NO;
+    struct timeval timeout = {2, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
+    int one = 1;
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+    struct sockaddr_in6 addr;
+    memset(&addr, 0, sizeof(addr));
+    addr.sin6_len = sizeof(addr);
+    addr.sin6_family = AF_INET6;
+    addr.sin6_port = htons((uint16_t)port);
+    addr.sin6_addr = in6addr_loopback;
+    BOOL answers = connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0;
     close(fd);
-    return YES;
+    return answers;
 }
 
 // Pregunta al servidor local por /api/health. YES si responde Meta Ads Analyst de esta cuenta de usuario (el de
