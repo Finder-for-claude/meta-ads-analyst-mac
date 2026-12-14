@@ -29,6 +29,7 @@
 #include <sys/mount.h>
 #include <sys/socket.h>
 #include <sys/sysctl.h>
+#include <sys/wait.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
@@ -305,6 +306,21 @@ static void RemoveOtherVersions(NSString *root, NSString *version) {
     UnlockPrograms(lock);
 }
 
+// Último recurso al salir: si la app no ha terminado de cerrarse en `seconds`, se cierra a la fuerza (y el servidor,
+// si sigue abierto). En un Mac con Intel se vio que, tras mostrar un error, la app a veces no llegaba a cerrarse y
+// las siguientes aperturas iban a parar a ella. Se programa en otro hilo: funciona aunque el principal esté parado.
+static void ExitAfter(double seconds, pid_t server) {
+    static BOOL armed = NO;
+    if (armed) return;
+    armed = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
+                   dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                       // Solo si sigue siendo un proceso hijo sin recoger (nunca otro proceso con el mismo número).
+                       if (server > 0 && waitpid(server, NULL, WNOHANG) == 0) kill(server, SIGKILL);
+                       _exit(0);
+                   });
+}
+
 // La señal se atiende en el bucle principal (dispatch_source). Con un manejador propio (y no SIG_IGN), los
 // procesos que abre la app recuperan el comportamiento normal de la señal.
 static void IgnoreSignal(int signo) {}
@@ -344,8 +360,9 @@ static void IgnoreSignal(int signo) {}
     // Una petición de cierre con SIGTERM (kill, launchd) se trata como ⌘Q: también se cierra el servidor.
     signal(SIGTERM, IgnoreSignal);
     _sigterm = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue());
+    __weak AppDelegate *weakSigterm = self;
     dispatch_source_set_event_handler(_sigterm, ^{
-        [NSApp terminate:nil];
+        [weakSigterm quit];
     });
     dispatch_resume(_sigterm);
     _port = ServerPort();
@@ -511,7 +528,7 @@ static void IgnoreSignal(int signo) {}
     if (reason == NSTaskTerminationReasonExit && status == 0) {
         // Se cerró de forma ordenada (por ejemplo, desde el Monitor de Actividad) o, antes de estar listo, porque
         // otra copia de la app ya lo tenía abierto (Python mostró su ventana): en los dos casos esta app sobra.
-        [NSApp terminate:nil];
+        [self quit];
         return;
     }
     if (!_ready && !_installed && !PortAnswers(_port)) {  // archivos dañados o borrados: se reinstala una vez
@@ -551,13 +568,13 @@ static void IgnoreSignal(int signo) {}
         dispatch_async(dispatch_get_main_queue(), ^{
             AppDelegate *strongSelf = weakSelf;
             if (strongSelf) [strongSelf->_helpers removeObject:ended];
-            if (quit) [NSApp terminate:nil];
+            if (quit) [strongSelf quit];
         });
     };
     if ([task launchAndReturnError:nil]) {
         [_helpers addObject:task];
     } else if (quit) {
-        [NSApp terminate:nil];
+        [self quit];
     }
 }
 
@@ -583,6 +600,7 @@ static void IgnoreSignal(int signo) {}
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     _quitting = YES;
+    ExitAfter(_server.isRunning ? 25 : 5, _server.isRunning ? _server.processIdentifier : 0);  // también desde el Dock
     NSTask *task = _server;
     if (task == nil || !task.isRunning) return NSTerminateNow;
     [self log:@"Saliendo: se cierra el servidor."];
@@ -599,6 +617,17 @@ static void IgnoreSignal(int signo) {}
     // Modo común: el temporizador sigue funcionando mientras macOS espera la respuesta para cerrar la app.
     [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     return NSTerminateLater;
+}
+
+// Salir siempre por aquí (o por applicationShouldTerminate): con el seguro de ExitAfter.
+- (void)quit {
+    // Con el servidor abierto, este tiene 15 s para cerrarse ordenadamente (applicationShouldTerminate).
+    ExitAfter(_server.isRunning ? 25 : 5, _server.isRunning ? _server.processIdentifier : 0);
+    [NSApp terminate:nil];
+}
+
+- (void)quitAction:(id)sender {
+    [self quit];
 }
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
@@ -666,7 +695,7 @@ static void IgnoreSignal(int signo) {}
         [alert runModal] == NSAlertSecondButtonReturn && _logPath) {
         [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:_logPath] ]];
     }
-    [NSApp terminate:nil];
+    [self quit];
 }
 
 - (void)buildMenu {
@@ -681,7 +710,7 @@ static void IgnoreSignal(int signo) {}
     [menu addItem:NSMenuItem.separatorItem];
     [menu addItemWithTitle:@"Ocultar Meta Ads Analyst" action:@selector(hide:) keyEquivalent:@"h"];
     [menu addItem:NSMenuItem.separatorItem];
-    [menu addItemWithTitle:@"Salir de Meta Ads Analyst" action:@selector(terminate:) keyEquivalent:@"q"];
+    [menu addItemWithTitle:@"Salir de Meta Ads Analyst" action:@selector(quitAction:) keyEquivalent:@"q"].target = self;
     appItem.submenu = menu;
     NSApp.mainMenu = bar;
 }
