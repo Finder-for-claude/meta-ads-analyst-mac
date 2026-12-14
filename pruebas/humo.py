@@ -11,6 +11,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+import unicodedata
 import time
 import urllib.error
 import urllib.request
@@ -84,7 +85,9 @@ def t_health():
 def t_info():
     i = call("GET", "/api/app/info")
     assert i["platform"] == "mac" and i["can_open_folder"] is True, i
-    assert Path(i["data_dir"]).resolve() == DATA.resolve(), (i["data_dir"], DATA)
+    # Misma carpeta; macOS puede escribir los acentos de dos formas (NFC o NFD) y APFS las trata como iguales.
+    same = unicodedata.normalize("NFC", str(Path(i["data_dir"]).resolve())) == unicodedata.normalize("NFC", str(DATA.resolve()))
+    assert same, (i["data_dir"], DATA)
     assert i["python"].startswith("3.13."), i["python"]
     return f"Python {i['python']}, datos en {i['data_dir']}"
 

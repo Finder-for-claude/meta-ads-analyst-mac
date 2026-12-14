@@ -23,7 +23,7 @@ wait_exit() {  # espera a que el lanzador termine solo (fallos que deben avisar 
 quarantine() { xattr -w com.apple.quarantine "0083;$(printf '%x' "$(date +%s)");Safari;$(uuidgen)" "$1"; }
 approve() {  # como «Abrir igualmente»: la app aprobada, los archivos internos con la marca de internet
   xattr -dr com.apple.quarantine "$1"
-  local f; for f in "$1"/Contents/Resources/*.tar.gz; do quarantine "$f"; done
+  local f; for f in "$1"/Contents/Resources/[!.]*.tar.gz; do quarantine "$f"; done
 }
 
 "$TPY" -I "$HERE/avisos.py" --todas > "$OUT/ventanas-al-empezar.txt" 2>&1
@@ -88,13 +88,16 @@ if moved:
 open(sys.argv[2], "w").write((out or "ERROR") + "\n")
 time.sleep(int(sys.argv[3]))  # la copia translocada existe mientras haga falta
 PYEOF
-approve "$DLAPP"
+quarantine "$DLAPP"   # macOS solo traslada apps con la marca de internet…
 rm -f "$OUT/translocada.txt"
 "$TPY" -I "$OUT/translocar.py" "$DLAPP" "$OUT/translocada.txt" 600 >/dev/null 2>&1 &
 TLHOLD=$!
 for i in $(seq 1 40); do [ -s "$OUT/translocada.txt" ] && break; sleep 0.5; done
 TLAPP=$(head -1 "$OUT/translocada.txt" 2>/dev/null)
-if [ -n "$TLAPP" ] && [ "$TLAPP" != "ERROR" ] && [ -d "$TLAPP" ]; then
+approve "$DLAPP"      # …y el cliente la aprueba con «Abrir igualmente» (la copia trasladada lo refleja al momento)
+if [ "$TLAPP" = "$DLAPP" ]; then
+  ko "macOS no trasladó la app (devolvió la misma ruta)"
+elif [ -n "$TLAPP" ] && [ "$TLAPP" != "ERROR" ] && [ -d "$TLAPP" ]; then
   echo "  copia translocada: $TLAPP"
   ( : > "$TLAPP/escritura" ) 2>/dev/null && { warn "la copia translocada admite escritura"; rm -f "$TLAPP/escritura"; } \
     || ok "la copia translocada es de solo lectura (como la de verdad)"
@@ -162,6 +165,9 @@ done
 
 
 say "Meta Ads Analyst ya abierto en otra cuenta de usuario del Mac"
+# macOS no deja que otra cuenta use un puerto que la anterior acaba de cerrar (TIME_WAIT, unos 30 s).
+for i in $(seq 1 90); do netstat -an -p tcp | grep -q "127.0.0.1.$PORT .*TIME_WAIT" || break; sleep 1; done
+echo "  puerto libre para otra cuenta tras ${i} s"
 OTHERDIR=/private/tmp/maa-otra-cuenta
 sudo -n rm -rf "$OTHERDIR"; mkdir -p "$OTHERDIR/datos"; ditto "$PROG" "$OTHERDIR/programa"
 chmod -R a+rX "$OTHERDIR"; sudo -n chown -R nobody "$OTHERDIR/datos"
@@ -240,16 +246,19 @@ rm -f "$FULL_IMG"
 say "Salir a mitad de la primera instalación (⌘Q y salida forzada) y volver a abrir"
 for how in TERM KILL; do
   rm -rf "$PROGS"
-  limited 60 open "$APP"
-  for i in $(seq 1 120); do ls -d "$PROGS"/.*.instalando-* >/dev/null 2>&1 && break; sleep 0.1; done
-  sleep 0.5
-  if ls -d "$PROGS"/.*.instalando-* >/dev/null 2>&1; then
-    P=$(launcher_pid); kill -"$how" "$P"
+  open "$APP" &   # en segundo plano: hay que congelar tar en cuanto empiece (la instalación dura 1-2 s)
+  TAR=""
+  for i in $(seq 1 3000); do TAR=$(pgrep -f "instalando-" | head -1); [ -n "$TAR" ] && break; done
+  if [ -n "$TAR" ]; then
+    kill -STOP "$TAR"   # a mitad de descomprimir
+    echo "  instalación congelada a mitad: $(du -sh "$PROGS"/.*.instalando-* 2>/dev/null | head -1)"
+    sleep 1; P=$(launcher_pid); kill -"$how" "$P"
     gone "$P" 30 && ok "la app se cerró a mitad de la instalación (SIG$how)" || ko "la app no se cerró durante la instalación (SIG$how)"
+    kill -9 "$TAR" 2>/dev/null   # como un corte de luz: la descompresión queda a medias
   else
-    warn "la instalación terminó antes de poder interrumpirla (SIG$how)"; all_down
+    ko "no se vio la instalación para interrumpirla (SIG$how)"; all_down
   fi
-  sleep 2   # tar puede seguir unos instantes
+  ls -A "$PROGS"; sleep 1
   if open_app "$APP" 480 "tras SIG$how"; then
     [ "$(cat "$PROG/instalado.txt" 2>/dev/null)" = "$BUILD" ] && ok "instalación completa al volver a abrir (tras SIG$how)" || ko "instalación incompleta (tras SIG$how)"
     sleep 4
@@ -287,7 +296,8 @@ if sudo -n "$FW" --setglobalstate on >/dev/null 2>&1 && sudo -n "$FW" --setsteal
     if open_app "$APP" 120 "bloquear todo"; then sleep 6; no_dialogs "bloquear todo"; quit_app "bloquear todo"; fi
     sudo -n "$FW" --setblockall off >/dev/null 2>&1
   fi
-  "$FW" --listapps 2>/dev/null | grep -i -E "python|MetaAds" && warn "el cortafuegos registró la app" || ok "el cortafuegos no tuvo que preguntar por la app"
+  "$FW" --listapps 2>/dev/null | grep -E "Meta Ads Analyst|MetaAdsAnalyst|python3\.13" && ko "el cortafuegos registró la app" \
+    || ok "el cortafuegos no tuvo que preguntar por la app"
   sudo -n "$FW" --setstealthmode off >/dev/null 2>&1; sudo -n "$FW" --setglobalstate off >/dev/null 2>&1
 else
   warn "no se pudo activar el cortafuegos en este Mac"
